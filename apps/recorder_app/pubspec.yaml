@@ -1,0 +1,28 @@
+name: recorder_app
+description: 发货/退货录像举证 App（iOS / Android / macOS / Windows 同一套代码）。
+publish_to: none
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.9.0
+  flutter: ">=3.35.0"
+
+resolution: workspace
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_riverpod: ^3.0.0
+  go_router: ^16.0.0
+  rec_core:
+  rec_data:
+  rec_recorder:
+  rec_ui:
+
+dev_dependencies:
+  fake_async: ^1.3.0
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true

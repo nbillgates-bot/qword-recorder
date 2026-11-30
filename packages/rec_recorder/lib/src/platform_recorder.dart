@@ -1,0 +1,188 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:rec_core/rec_core.dart';
+
+import 'recorder.dart';
+
+/// 平台层 MethodChannel 协议。
+/// Android 实现：plugins/recorder_android；iOS 实现后续补充。
+/// 两边必须保持同一套方法名和参数键，业务层不需要知道差异。
+abstract final class RecorderChannels {
+  static const method = MethodChannel('recorder/methods');
+  static const events = EventChannel('recorder/events');
+}
+
+/// 真实录制器：把 Dart 侧调用转发给平台层。
+///
+/// 平台层回传的事件（统一为 Map）：
+/// - `{'type': 'scan', 'raw': String, 'source': 'camera'|'hidScanner'}`
+/// - `{'type': 'state', 'status': 'idle'|'previewing'|'recording'|'error'}`
+/// - `{'type': 'barcodeBox', 'left': double, 'top': double, 'right': double,
+///    'bottom': double, 'zoom': double}` 调试浮层用，坐标为归一化画面坐标
+class PlatformRecorder implements Recorder {
+  PlatformRecorder({Clock? clock}) : _clock = clock ?? DateTime.now;
+
+  final Clock _clock;
+  final _states = StreamController<RecorderState>.broadcast();
+  final _scans = StreamController<ScanEvent>.broadcast();
+  final _barcodes = StreamController<BarcodeBox>.broadcast();
+  StreamSubscription<dynamic>? _events;
+  RecorderState _current = const RecorderState();
+
+  @override
+  Stream<RecorderState> get states => _states.stream;
+
+  @override
+  Stream<ScanEvent> get scans => _scans.stream;
+
+  /// 最近一次识别到的条码位置与变焦倍数，调试浮层使用。
+  Stream<BarcodeBox> get barcodeBoxes => _barcodes.stream;
+
+  @override
+  RecorderState get current => _current;
+
+  void _listenEvents() {
+    _events ??= RecorderChannels.events.receiveBroadcastStream().listen((event) {
+      if (event is! Map) return;
+      switch (event['type']) {
+        case 'scan':
+          _scans.add(ScanEvent(
+            raw: event['raw'] as String? ?? '',
+            source: event['source'] == 'hidScanner'
+                ? ScanSource.hidScanner
+                : ScanSource.camera,
+            at: _clock(),
+          ));
+        case 'state':
+          final status = RecorderStatus.values
+              .where((s) => s.name == event['status'])
+              .firstOrNull;
+          if (status != null) _emit(RecorderState(status: status));
+        case 'barcodeBox':
+          _barcodes.add(BarcodeBox(
+            left: (event['left'] as num).toDouble(),
+            top: (event['top'] as num).toDouble(),
+            right: (event['right'] as num).toDouble(),
+            bottom: (event['bottom'] as num).toDouble(),
+            zoom: (event['zoom'] as num?)?.toDouble() ?? 1,
+          ));
+      }
+    }, onError: (Object e) => _emit(
+          RecorderState(status: RecorderStatus.error, failure: AppFailure(
+            FailureCode.unknown,
+            'event channel: $e',
+          )),
+        ));
+  }
+
+  void _emit(RecorderState s) {
+    _current = s;
+    _states.add(s);
+  }
+
+  @override
+  Future<Result<void>> startPreview() async {
+    _listenEvents();
+    return _invoke('startPreview');
+  }
+
+  @override
+  Future<Result<void>> startRecording(RecordingRequest request) async {
+    _listenEvents();
+    final res = await _invoke('startRecording', {
+      'trackingNo': request.trackingNo,
+      'kind': request.kind.name,
+      'watermarkLines': request.watermarkLines,
+      'quality': request.quality.name,
+    });
+    if (res.isOk) {
+      _emit(RecorderState(
+        status: RecorderStatus.recording,
+        trackingNo: request.trackingNo,
+        kind: request.kind,
+        startedAt: _clock(),
+      ));
+    }
+    return res;
+  }
+
+  @override
+  Future<Result<RecordingOutput>> stopRecording() async {
+    try {
+      final raw = await RecorderChannels.method
+          .invokeMethod<Map<dynamic, dynamic>>('stopRecording');
+      if (raw == null) {
+        return const Err(AppFailure(FailureCode.io, 'no output'));
+      }
+      final started = _current.startedAt ?? _clock();
+      _emit(const RecorderState(status: RecorderStatus.previewing));
+      return Ok(RecordingOutput(
+        segmentPaths: (raw['segmentPaths'] as List<dynamic>? ?? const [])
+            .cast<String>(),
+        segmentHashes: (raw['segmentHashes'] as List<dynamic>? ?? const [])
+            .cast<String>(),
+        sizeBytes: (raw['sizeBytes'] as num?)?.toInt() ?? 0,
+        startedAt: started,
+        endedAt: _clock(),
+      ));
+    } on PlatformException catch (e) {
+      return Err(AppFailure(FailureCode.io, e.message, e));
+    }
+  }
+
+  /// 调试与优化用：手动设置变焦倍数（1.0 起）。
+  Future<void> setZoom(double zoom) =>
+      _invoke('setZoom', {'zoom': zoom}).then((_) {});
+
+  /// 调试浮层开关：控制平台层是否回传条码框位置。
+  Future<void> setDebugOverlay(bool enabled) =>
+      _invoke('setDebugOverlay', {'enabled': enabled}).then((_) {});
+
+  Future<Result<void>> _invoke(
+    String method, [
+    Map<String, Object?>? args,
+  ]) async {
+    try {
+      await RecorderChannels.method.invokeMethod<void>(method, args);
+      return const Ok(null);
+    } on PlatformException catch (e) {
+      return Err(AppFailure(
+        e.code == 'permission' ? FailureCode.permissionDenied : FailureCode.io,
+        e.message,
+        e,
+      ));
+    } on MissingPluginException catch (e) {
+      return Err(AppFailure(FailureCode.unknown, 'no platform implementation', e));
+    }
+  }
+
+  @override
+  Future<void> dispose() async {
+    await _events?.cancel();
+    await _states.close();
+    await _scans.close();
+    await _barcodes.close();
+  }
+}
+
+/// 检测到的条码框（归一化到 0~1 的画面坐标）与当时的变焦倍数。
+final class BarcodeBox {
+  const BarcodeBox({
+    required this.left,
+    required this.top,
+    required this.right,
+    required this.bottom,
+    required this.zoom,
+  });
+
+  final double left;
+  final double top;
+  final double right;
+  final double bottom;
+  final double zoom;
+
+  double get width => right - left;
+  double get height => bottom - top;
+  double get area => width * height;
+}

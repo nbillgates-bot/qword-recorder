@@ -1,0 +1,20 @@
+name: rec_ui
+description: 设计系统：主题 tokens、通用组件、自适应布局。不含业务逻辑，不依赖 rec_data / rec_recorder。
+publish_to: none
+version: 0.1.0
+
+environment:
+  sdk: ^3.9.0
+  flutter: ">=3.35.0"
+
+resolution: workspace
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:

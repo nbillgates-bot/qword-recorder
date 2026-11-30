@@ -1,0 +1,285 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:rec_core/rec_core.dart';
+import 'package:rec_recorder/rec_recorder.dart';
+import 'package:rec_ui/rec_ui.dart';
+
+import '../../../../app/providers.dart';
+import '../../../../l10n/strings_ext.dart';
+import '../../../../shared/debug_overlay.dart';
+import '../../../../shared/recording_kind_ui.dart';
+import '../../application/record_controller.dart';
+
+/// 相机预览区：真实相机纹理 + 状态角标 + 水印预览 + 调试浮层。
+class RecordPreview extends ConsumerStatefulWidget {
+  const RecordPreview({super.key, this.aspectRatio = 4 / 3});
+
+  final double aspectRatio;
+
+  @override
+  ConsumerState<RecordPreview> createState() => _RecordPreviewState();
+}
+
+class _RecordPreviewState extends ConsumerState<RecordPreview> {
+  @override
+  void initState() {
+    super.initState();
+    // 进页面即申请相机权限并启动预览；权限被拒时预览区显示占位。
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      final granted = await requestCameraPermission();
+      if (!mounted) return;
+      if (granted) {
+        await ref.read(recorderProvider).startPreview();
+        ref.invalidate(previewTextureProvider);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final recorder =
+        ref.watch(recordControllerProvider.select((s) => s.recorder));
+    final texture = ref.watch(previewTextureProvider);
+    return AspectRatio(
+      aspectRatio: widget.aspectRatio,
+      child: ClipRRect(
+        borderRadius: AppRadius.lgAll,
+        child: ColoredBox(
+          color: c.preview,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              texture.maybeWhen(
+                data: (id) => id == null
+                    ? _CameraPlaceholder()
+                    : _CameraTexture(textureId: id),
+                orElse: _CameraPlaceholder.new,
+              ),
+              if (recorder.isRecording)
+                Positioned.fill(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: AppRadius.lgAll,
+                      border: Border.all(color: c.recording, width: 3),
+                    ),
+                  ),
+                ),
+              const _DebugOverlay(),
+              Positioned(
+                top: AppSpacing.md,
+                left: AppSpacing.md,
+                child: _StatusBadge(state: recorder),
+              ),
+              Positioned(
+                left: AppSpacing.md,
+                right: AppSpacing.md,
+                bottom: AppSpacing.md,
+                child: _WatermarkPreview(state: recorder),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 相机画面。平台层把预览输出到 Flutter 纹理，这里直接渲染。
+class _CameraTexture extends StatelessWidget {
+  const _CameraTexture({required this.textureId});
+
+  final int textureId;
+
+  @override
+  Widget build(BuildContext context) =>
+      Texture(textureId: textureId, filterQuality: FilterQuality.low);
+}
+
+class _CameraPlaceholder extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.videocam_outlined,
+            size: AppIconSizes.xl,
+            color: c.onPreview.withValues(alpha: 0.3),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          Text(
+            context.s.recordNoCamera,
+            style: AppTextStyles.caption.copyWith(
+              color: c.onPreview.withValues(alpha: 0.5),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 调试浮层：画出最近一次识别到的条码框与当前变焦倍数。
+/// 只在设置里打开“调试浮层”时显示，用于验证自动识别与自动放大。
+class _DebugOverlay extends ConsumerWidget {
+  const _DebugOverlay();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (!ref.watch(debugOverlayProvider)) return const SizedBox.shrink();
+    final recorder = ref.watch(recorderProvider);
+    if (recorder is! PlatformRecorder) return const SizedBox.shrink();
+    return StreamBuilder<BarcodeBox>(
+      stream: recorder.barcodeBoxes,
+      builder: (context, snapshot) {
+        final box = snapshot.data;
+        if (box == null) return const SizedBox.shrink();
+        return LayoutBuilder(
+          builder: (context, constraints) => CustomPaint(
+            painter: _BoxPainter(
+              box: box,
+              color: context.colors.brand,
+              size: Size(constraints.maxWidth, constraints.maxHeight),
+            ),
+            child: Align(
+              alignment: Alignment.topRight,
+              child: Padding(
+                padding: const EdgeInsets.all(AppSpacing.sm),
+                child: Text(
+                  'zoom ${box.zoom.toStringAsFixed(1)}x',
+                  style: AppTextStyles.caption.copyWith(
+                    color: context.colors.onPreview,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _BoxPainter extends CustomPainter {
+  _BoxPainter({required this.box, required this.color, required this.size});
+
+  final BarcodeBox box;
+  final Color color;
+  final Size size;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2;
+    canvas.drawRect(
+      Rect.fromLTRB(
+        box.left * size.width,
+        box.top * size.height,
+        box.right * size.width,
+        box.bottom * size.height,
+      ),
+      paint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_BoxPainter old) => old.box != box;
+}
+
+class _StatusBadge extends StatelessWidget {
+  const _StatusBadge({required this.state});
+
+  final RecorderState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final s = context.s;
+    final started = state.startedAt;
+    if (!state.isRecording || started == null) {
+      return _pill(c, c.preview.withValues(alpha: 0.6), s.recordReady);
+    }
+    return RecTickerBuilder(
+      builder: (_, now) => _pill(
+        c,
+        c.recording,
+        '${s.recordRecording}  ${formatDuration(now.difference(started))}',
+        showDot: true,
+      ),
+    );
+  }
+
+  Widget _pill(AppColors c, Color bg, String text, {bool showDot = false}) =>
+      DecoratedBox(
+        decoration: BoxDecoration(color: bg, borderRadius: AppRadius.pillAll),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.md,
+            vertical: AppSpacing.xs,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (showDot) ...[
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: c.onPreview,
+                    shape: BoxShape.circle,
+                  ),
+                  child: const SizedBox.square(dimension: AppSpacing.sm),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+              ],
+              Text(
+                text,
+                style: AppTextStyles.mono.copyWith(
+                  color: c.onPreview,
+                  fontSize: AppTextStyles.label.fontSize,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+}
+
+/// 与烧进视频的水印同一规则（buildWatermarkLines），所见即所得。
+class _WatermarkPreview extends ConsumerWidget {
+  const _WatermarkPreview({required this.state});
+
+  final RecorderState state;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = context.colors;
+    final no = state.trackingNo;
+    final lines = state.isRecording && no != null
+        ? buildWatermarkLines(
+            trackingNo: no,
+            kindLabel: (state.kind ?? RecordingKind.shipment).label(context.s),
+            operatorName: ref.watch(operatorNameProvider),
+          )
+        : const <String>[];
+    final style = AppTextStyles.mono.copyWith(
+      color: c.onPreview,
+      fontSize: AppTextStyles.caption.fontSize,
+      shadows: [Shadow(color: c.preview, blurRadius: 4)],
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        RecTickerBuilder(
+          builder: (_, now) => Text(formatFullDateTime(now), style: style),
+        ),
+        for (final line in lines) Text(line, style: style),
+      ],
+    );
+  }
+}

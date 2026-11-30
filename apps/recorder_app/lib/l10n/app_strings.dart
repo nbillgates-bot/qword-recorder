@@ -1,0 +1,95 @@
+/// 用户可见文案。先只有中文；结构上按语言实例化，后续可替换为 gen-l10n。
+/// 新增文案前先搜一下这里有没有能复用的。
+final class AppStrings {
+  const AppStrings._();
+
+  static const zh = AppStrings._();
+
+  String get appName => '发货录像';
+
+  // 导航
+  String get navHome => '首页';
+  String get navRecord => '录制';
+  String get navLibrary => '证据库';
+  String get navSettings => '设置';
+
+  // 录像类型
+  String get kindShipment => '发货';
+  String get kindReturn => '退货';
+  String get tagDisputed => '纠纷中';
+  String get tagBackedUp => '已备份';
+  String get tagLocalOnly => '仅本机';
+
+  // 首页
+  String get homeGreeting => '今日概况';
+  String get summaryToday => '今日';
+  String get summaryShipment => '发';
+  String get summaryReturn => '退';
+  String get startShipment => '开始发货录像';
+  String get startReturn => '开始退货录像';
+  String get recentRecordings => '最近录像';
+  String get viewAll => '查看全部';
+  String get storageTitle => '本机存储';
+  String storageDaysLeft(int days) => '按当前单量约可再录 $days 天';
+  String storageUsed(String used, String total) => '已用 $used / $total';
+
+  // 证据库
+  String get searchHint => '输入或扫描单号';
+  String get scanTooltip => '扫码查找';
+  String get filterAll => '全部';
+  String get onlyDisputed => '只看纠纷中';
+  String get emptyLibraryTitle => '还没有录像';
+  String get emptyLibraryMessage => '扫描快递面单即可自动开始录制';
+  String get noResultTitle => '没有找到该单号的录像';
+  String get noResultMessage => '请检查单号，或换个筛选条件';
+
+  // 录制
+  String get recordReady => '等待扫码';
+  String get recordRecording => '录制中';
+  String get recordIdleHint => '把快递面单条码对准镜头，识别后自动开始录制';
+  String get recordAutoSplitHint => '扫描下一单会自动结束当前录像并开始新的一段';
+  String get recordModeLocked => '录制中不能切换模式';
+  String get recordStop => '结束录制';
+  String get recordSimulateScan => '模拟扫码';
+  String get recordManualInput => '手动输入单号';
+  String get recordInjectLabel => '注入测试面单';
+  String get recordSessionList => '本次录制';
+  String get recordSessionEmpty => '本次还没有录像';
+  String get recordNoCamera => '相机预览';
+  String recordSaved(String no) => '已保存 $no';
+  String recordAutoStopped(String no) => '长时间无操作，已自动结束并保存 $no';
+  String recordInvalidCode(String raw) => '无法识别的单号：$raw';
+  String recordFailed(String no) => '录制失败：$no';
+
+  // 设置
+  String get defaultOperatorName => '打包员A';
+  String get settingsOperator => '打包员';
+  String get settingsOperatorName => '当前打包员';
+  String get editOperatorTitle => '修改打包员';
+  String get settingsRecording => '录制';
+  String get settingsQuality => '清晰度';
+  String get quality720 => '720P 省空间';
+  String get quality1080 => '1080P 更清晰';
+  String get settingsIdleTimeout => '无操作自动结束';
+  String minutes(int n) => '$n 分钟';
+  String get settingsStorage => '存储与备份';
+  String get settingsLanBackup => '备份到电脑';
+  String get settingsCloudDrive => '备份到网盘';
+  String get settingsAutoClean => '确认备份后自动清理本机';
+  String get settingsEvidence => '证据';
+  String get settingsFingerprint => '视频指纹（SHA-256）';
+  String get settingsFingerprintDesc => '录完自动计算，用于证明视频没有被改动';
+  String get settingsDebug => '调试';
+  String get settingsDebugOverlay => '显示识别框与变焦';
+  String get settingsDebugOverlayDesc => '用于验证自动识别面单和自动放大';
+  String get settingsAbout => '关于';
+  String get settingsVersion => '版本';
+  String get comingSoon => '即将推出';
+  String get enabled => '已开启';
+
+  // 通用
+  String get loadFailed => '加载失败';
+  String get retry => '重试';
+  String get confirm => '确定';
+  String get cancel => '取消';
+}

@@ -1,0 +1,14 @@
+# Monorepo 根：Dart pub workspace。成员包需声明 `resolution: workspace`。
+# 新建包后在 workspace 列表里登记。
+name: recorder_workspace
+publish_to: none
+
+environment:
+  sdk: ^3.9.0
+
+workspace:
+  - packages/rec_core
+  - packages/rec_ui
+  - packages/rec_data
+  - packages/rec_recorder
+  - apps/recorder_app

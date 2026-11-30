@@ -1,0 +1,81 @@
+import 'dart:async';
+
+import 'package:rec_core/rec_core.dart';
+
+import 'recorder.dart';
+
+/// 假录制器：UI 开发、演示和测试用。不碰相机，按真实接口的语义发事件。
+class FakeRecorder implements Recorder {
+  FakeRecorder({Clock? clock, this.bytesPerSecond = 600 * 1024})
+      : _clock = clock ?? DateTime.now;
+
+  final Clock _clock;
+  final int bytesPerSecond;
+  final _states = StreamController<RecorderState>.broadcast();
+  final _scans = StreamController<ScanEvent>.broadcast();
+  RecorderState _current = const RecorderState();
+
+  @override
+  Stream<RecorderState> get states => _states.stream;
+
+  @override
+  Stream<ScanEvent> get scans => _scans.stream;
+
+  @override
+  RecorderState get current => _current;
+
+  void _emit(RecorderState s) {
+    _current = s;
+    _states.add(s);
+  }
+
+  /// 模拟一次扫码（演示时由“模拟扫码”按钮触发）。
+  void simulateScan(String raw, {ScanSource source = ScanSource.camera}) =>
+      _scans.add(ScanEvent(raw: raw, source: source, at: _clock()));
+
+  @override
+  Future<Result<void>> startPreview() async {
+    if (_current.status == RecorderStatus.idle) {
+      _emit(const RecorderState(status: RecorderStatus.previewing));
+    }
+    return const Ok(null);
+  }
+
+  @override
+  Future<Result<void>> startRecording(RecordingRequest request) async {
+    if (_current.isRecording) {
+      return const Err(AppFailure(FailureCode.invalidInput, 'already recording'));
+    }
+    _emit(RecorderState(
+      status: RecorderStatus.recording,
+      trackingNo: request.trackingNo,
+      kind: request.kind,
+      startedAt: _clock(),
+    ));
+    return const Ok(null);
+  }
+
+  @override
+  Future<Result<RecordingOutput>> stopRecording() async {
+    final started = _current.startedAt;
+    if (!_current.isRecording || started == null) {
+      return const Err(AppFailure(FailureCode.invalidInput, 'not recording'));
+    }
+    final ended = _clock();
+    final seconds = ended.difference(started).inSeconds.clamp(1, 1 << 20);
+    _emit(const RecorderState(status: RecorderStatus.previewing));
+    return Ok(RecordingOutput(
+      segmentPaths: ['fake://${started.microsecondsSinceEpoch}.mp4'],
+      segmentHashes: ['fake-${started.microsecondsSinceEpoch}'],
+      sizeBytes: seconds * bytesPerSecond,
+      startedAt: started,
+      endedAt: ended,
+    ));
+  }
+
+  @override
+  Future<void> dispose() async {
+    await _states.close();
+    await _scans.close();
+  }
+}

@@ -1,0 +1,46 @@
+# Codemagic 云端构建配置。
+# 本机 macOS 12 只能装 Xcode 14.2，无法给 iOS 27 的 iPhone 出包，所以 iOS 包交给云端 Mac 构建。
+# 使用前需要在 Codemagic 网页里完成：连接代码仓库、添加 App Store Connect 集成（名字填 codemagic）、
+# 以及把下面的 APP_STORE_APPLE_ID 改成 App Store Connect 里该 App 的 Apple ID（纯数字）。
+workflows:
+  ios-testflight:
+    name: iOS 构建并上传 TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    integrations:
+      app_store_connect: codemagic
+    environment:
+      flutter: 3.35.7
+      xcode: latest
+      cocoapods: default
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: cn.recorder.recorderApp
+      vars:
+        APP_STORE_APPLE_ID: 0000000000
+    scripts:
+      - name: 获取依赖
+        script: flutter pub get
+      - name: 静态检查
+        script: dart analyze apps/recorder_app packages/*
+      - name: 单元测试
+        script: |
+          (cd packages/rec_core && dart test)
+          (cd packages/rec_data && flutter test)
+          (cd apps/recorder_app && flutter test)
+      - name: 安装 Pods
+        script: |
+          cd apps/recorder_app/ios
+          pod install
+      - name: 应用签名配置
+        script: xcode-project use-profiles --project apps/recorder_app/ios/Runner.xcodeproj
+      - name: 构建 IPA
+        script: |
+          cd apps/recorder_app
+          flutter build ipa --release --build-number=$PROJECT_BUILD_NUMBER --export-options-plist=/Users/builder/export_options.plist
+    artifacts:
+      - apps/recorder_app/build/ios/ipa/*.ipa
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true

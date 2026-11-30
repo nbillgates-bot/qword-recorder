@@ -1,0 +1,21 @@
+name: rec_recorder
+description: 录制能力抽象（相机、实时水印、分段、扫码、扫码枪）。平台实现后续通过 Pigeon 接入。
+publish_to: none
+version: 0.1.0
+
+environment:
+  sdk: ^3.9.0
+  flutter: ">=3.35.0"
+
+resolution: workspace
+
+dependencies:
+  flutter:
+    sdk: flutter
+  rec_core:
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
