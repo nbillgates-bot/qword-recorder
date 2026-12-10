@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  IPA 导出配置。
+  method 用 app-store-connect：产出可直接上传 TestFlight 的包。
+  signingStyle 用 manual：签名描述文件由 codemagic.yaml 里的
+  xcode-project use-profiles 步骤提前装好，这里不再让 Xcode 自动选择。
+-->
+<plist version="1.0">
+<dict>
+	<key>method</key>
+	<string>app-store-connect</string>
+	<key>signingStyle</key>
+	<string>manual</string>
+	<key>uploadSymbols</key>
+	<true/>
+	<key>compileBitcode</key>
+	<false/>
+</dict>
+</plist>
