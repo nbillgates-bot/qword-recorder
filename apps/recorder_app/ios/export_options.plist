@@ -1,19 +1,18 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!--
-  IPA 导出配置。
-  method: app-store-connect —— 产出可直接上传 TestFlight 的包。
-  signingStyle: manual —— 证书与描述文件由 CI 预先安装（见 ios-testflight.yml 的
-  「安装签名证书与描述文件」步骤），不走 Xcode 自动签名。
-  Xcode 在 CI 上做 archive 时默认索要开发描述文件，而开发描述文件要求
-  账号下至少注册一台设备；改用手动分发签名可以完全避开这个限制。
--->
 <plist version="1.0">
 <dict>
 	<key>method</key>
 	<string>app-store-connect</string>
 	<key>signingStyle</key>
 	<string>manual</string>
+	<key>provisioningProfiles</key>
+	<dict>
+		<key>cn.recorder.recorderApp</key>
+		<string>QWORD AppStore</string>
+	</dict>
+	<key>signingCertificate</key>
+	<string>Apple Distribution</string>
 	<key>uploadSymbols</key>
 	<true/>
 	<key>compileBitcode</key>
