@@ -39,5 +39,11 @@ end
 post_install do |installer|
   installer.pods_project.targets.each do |target|
     flutter_additional_ios_build_settings(target)
+    # Pods 是库目标，不需要描述文件。手动签名模式下 Xcode 会把主工程的描述文件
+    # 传播给所有子目标，这里把 Pods 的签名改回自动，避免 archive 时报
+    # "does not support provisioning profiles" 错误。
+    target.build_configurations.each do |config|
+      config.build_settings['CODE_SIGNING_ALLOWED'] = 'NO'
+    end
   end
 end
