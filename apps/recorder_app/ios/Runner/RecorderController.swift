@@ -280,21 +280,32 @@ final class RecorderController: NSObject {
     } catch {
       NSLog("configureFocus failed: \(error)")
     }
-    enableMacroIfAvailable(device)
+    enableAutoMacroSwitching(device)
   }
 
-  /// 打开自动微距。不打开时，手机贴到面单 10cm 以内会一直对不上焦。
-  private func enableMacroIfAvailable(_ device: AVCaptureDevice) {
+  /// 允许虚拟相机自动切到超广角拍近处。
+  ///
+  /// AVFoundation 没有“开微距”这个开关。近处能对焦靠的是虚拟设备在广角和
+  /// 超广角之间自动切换，对应 API 是 primaryConstituentDeviceSwitchingBehavior。
+  /// 设成 .auto 才会在贴得很近时切到超广角。
+  ///
+  /// 这套 API 标记为 iOS 15.0 起可用，但 isPrimaryConstituentDeviceSwitchingBehaviorSupported
+  /// 在较新的 SDK 里才补全签名。本机 Xcode 14.2 的工具链没有它，用 #if compiler
+  /// 区分：老编译器整段跳过（近距对焦退化为 autoFocusRangeRestriction = .near），
+  /// 新编译器（CI 的 Xcode 26）才编译这一段。
+  private func enableAutoMacroSwitching(_ device: AVCaptureDevice) {
     #if compiler(>=5.9)
       guard #available(iOS 15.0, *) else { return }
+      guard device.isPrimaryConstituentDeviceSwitchingBehaviorSupported else { return }
       do {
         try device.lockForConfiguration()
-        if device.isMacroControlSupported {
-          device.isMacroControlEnabled = true
-        }
+        device.setPrimaryConstituentDeviceSwitchingBehavior(
+          .auto,
+          restrictedSwitchingBehaviorConditions: []
+        )
         device.unlockForConfiguration()
       } catch {
-        NSLog("enableMacro failed: \(error)")
+        NSLog("enableAutoMacroSwitching failed: \(error)")
       }
     #endif
   }
