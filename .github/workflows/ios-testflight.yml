@@ -45,14 +45,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # GitHub 的镜像默认 Xcode 是 16.4，必须显式切到 26.x，否则上传会被 Apple 拒绝。
-      - name: 切换到 Xcode 26
+      # GitHub 的镜像默认 Xcode 版本偏低，必须显式切到预装的最新版，
+      # 否则上传会被 Apple 拒绝（90725：SDK 版本过旧）。
+      # 这里取所有 Xcode_*.app 里版本号最大的一个，Xcode 27 上线后自动跟上，
+      # 不用再回来改工作流。
+      - name: 切换到最新的 Xcode
         run: |
           set -euo pipefail
-          XCODE_APP=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          # 只认 Xcode_<主版本>.<次版本> 这种正式版命名，beta 和 CommandLineTools 排除。
+          XCODE_APP=$(ls -d /Applications/Xcode_*.app 2>/dev/null \
+            | grep -E '/Xcode_[0-9]+(\.[0-9]+)*\.app$' \
+            | sort -V | tail -1)
+          if [ -z "$XCODE_APP" ]; then
+            echo "没有找到正式版 Xcode，可用列表："
+            ls -d /Applications/*.app
+            exit 1
+          fi
           echo "使用 $XCODE_APP"
           sudo xcode-select -s "$XCODE_APP"
           xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
 
       - uses: subosito/flutter-action@v2
         with:
