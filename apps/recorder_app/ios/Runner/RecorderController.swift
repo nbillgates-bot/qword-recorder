@@ -225,23 +225,23 @@ final class RecorderController: NSObject {
   ///
   /// 相机传感器按横屏方向出图，不设置旋转的话，竖着拿手机拍到的画面会被横过来，
   /// 预览纹理和写进视频的帧都会是躺倒的。App 锁竖屏，所以固定用 90 度。
+  ///
+  /// iOS 17 把 videoOrientation 换成了 videoRotationAngle，两个符号在 Xcode 14 的
+  /// iOS 16 SDK 里都没有，所以用编译器版本隔离：老工具链走 else 分支（只有老 API），
+  /// CI 的 Xcode 26 才编译 iOS 17 那条路径。
   private func updateVideoRotation() {
     guard let connection = videoOutput.connection(with: .video) else { return }
     #if compiler(>=5.9)
-      // iOS 17 起 videoOrientation 废弃，改用角度。旧 SDK 没有这套 API，
-      // 用编译器版本兜住，保证本机 Xcode 14 也能编过。
       if #available(iOS 17.0, *) {
         if connection.isVideoRotationAngleSupported(90) {
           connection.videoRotationAngle = 90
         }
-      } else if connection.isVideoOrientationSupported {
-        connection.videoOrientation = .portrait
-      }
-    #else
-      if connection.isVideoOrientationSupported {
-        connection.videoOrientation = .portrait
+        return
       }
     #endif
+    if connection.isVideoOrientationSupported {
+      connection.videoOrientation = .portrait
+    }
   }
 
   /// 纹理只注册一次。重复注册会让 Dart 侧拿到新旧两个 ID，画面闪一下又变黑。
@@ -285,29 +285,24 @@ final class RecorderController: NSObject {
 
   /// 允许虚拟相机自动切到超广角拍近处。
   ///
-  /// AVFoundation 没有“开微距”这个开关。近处能对焦靠的是虚拟设备在广角和
-  /// 超广角之间自动切换，对应 API 是 primaryConstituentDeviceSwitchingBehavior。
-  /// 设成 .auto 才会在贴得很近时切到超广角。
-  ///
-  /// 这套 API 标记为 iOS 15.0 起可用，但 isPrimaryConstituentDeviceSwitchingBehaviorSupported
-  /// 在较新的 SDK 里才补全签名。本机 Xcode 14.2 的工具链没有它，用 #if compiler
-  /// 区分：老编译器整段跳过（近距对焦退化为 autoFocusRangeRestriction = .near），
-  /// 新编译器（CI 的 Xcode 26）才编译这一段。
+  /// AVFoundation 没有“开微距”开关，近处能对焦靠的是虚拟设备在广角和超广角
+  /// 之间自动切换，对应 API 是 primaryConstituentDeviceSwitchingBehavior。
+  /// 注意：判断是否支持不能查什么 isXxxSupported 属性（不存在），
+  /// 只能读 current 值看它是不是 .unsupported——SDK 里明确写了
+  /// “Devices that do not support constituent device switching return ...Unsupported”。
   private func enableAutoMacroSwitching(_ device: AVCaptureDevice) {
-    #if compiler(>=5.9)
-      guard #available(iOS 15.0, *) else { return }
-      guard device.isPrimaryConstituentDeviceSwitchingBehaviorSupported else { return }
-      do {
-        try device.lockForConfiguration()
-        device.setPrimaryConstituentDeviceSwitchingBehavior(
-          .auto,
-          restrictedSwitchingBehaviorConditions: []
-        )
-        device.unlockForConfiguration()
-      } catch {
-        NSLog("enableAutoMacroSwitching failed: \(error)")
-      }
-    #endif
+    guard #available(iOS 15.0, *) else { return }
+    guard device.primaryConstituentDeviceSwitchingBehavior != .unsupported else { return }
+    do {
+      try device.lockForConfiguration()
+      device.setPrimaryConstituentDeviceSwitchingBehavior(
+        .auto,
+        restrictedSwitchingBehaviorConditions: []
+      )
+      device.unlockForConfiguration()
+    } catch {
+      NSLog("enableAutoMacroSwitching failed: \(error)")
+    }
   }
 
   private func setZoom(_ zoom: CGFloat) {
