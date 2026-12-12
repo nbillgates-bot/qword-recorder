@@ -92,13 +92,14 @@
 | 名称 | 路径 | 用途 |
 |---|---|---|
 | `RecordingKindUi`（label/tone/icon） | shared/recording_kind_ui.dart | 录像类型的统一 UI 表现，禁止页面里各自 switch |
-| `RecordingTile` | shared/recording_tile.dart | 录像列表行（首页、证据库、录制页共用） |
+| `RecordingTile` | shared/recording_tile.dart | 录像列表行（首页、证据库、录制页共用）；默认点开 `RecordingDetailPage` |
+| `RecordingDetailPage` | features/library/presentation/recording_detail_page.dart | 录像播放页：video_player 播放本机文件 + 元数据 |
 | `AsyncValueView` | shared/async_value_view.dart | 加载/失败/数据三态 |
 | `ResultUnwrap.unwrapOrThrow` | shared/result_x.dart | Result → FutureProvider |
 | `RecordingSettings` / `recordingSettingsProvider` | shared/recording_settings.dart | 清晰度、无操作自动结束 |
 | `RecordController` / `RecordSessionState` / `RecordPhase` | features/record/application/record_controller.dart | 全自动录制流程：进页面即开录 → 识别单号补水印 → 换单自动切段；`restart()` 再录一单 |
 | `context.s` / `AppStrings` | l10n/ | 文案（禁止页面硬编码文字） |
-| `AppRoutes` | app/routes.dart | 路由常量、`recordWith(kind)`、`libraryWith(keyword)`、`libraryScan` |
+| `AppRoutes` / `AppTabs` | app/routes.dart | 路由常量、`recordWith(kind)`、`libraryWith(keyword)`、`libraryScan`、`recordingDetail`；导航序号 |
 
 ## recorder_app/app/providers.dart（依赖注入点）
 

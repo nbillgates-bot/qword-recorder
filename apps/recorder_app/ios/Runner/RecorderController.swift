@@ -56,6 +56,9 @@ final class RecorderController: NSObject {
   /// 首帧的真实尺寸。writer 按它创建，之后每帧都必须同尺寸。
   private var firstFrameSize: CGSize?
 
+  /// writer 创建失败的原因。非空时 stopRecording 直接报错，不产出空文件。
+  private var writerError: Error?
+
   private let timeFormatter: DateFormatter = {
     let f = DateFormatter()
     f.dateFormat = "yyyy-MM-dd HH:mm:ss"
@@ -347,18 +350,37 @@ final class RecorderController: NSObject {
   }
 
   /// 首帧到达时按它的真实尺寸建 writer。尺寸一路到底保持不变。
+  ///
+  /// 注意：AVAssetWriter 一旦尝试写入就会在目标路径生成文件，失败后不能用同一路径重试
+  /// （文件已存在会直接抛错）。所以这里只有一次机会，失败就标记 writerError，
+  /// 由 stopRecording 报错——否则会留下一个打不开的空 mp4。
   private func makeWriter(for pixelBuffer: CVPixelBuffer) -> Bool {
     guard let url = outputURL else { return false }
+    try? FileManager.default.removeItem(at: url)
     let width = CVPixelBufferGetWidth(pixelBuffer)
     let height = CVPixelBufferGetHeight(pixelBuffer)
-    guard let writer = try? AVAssetWriter(outputURL: url, fileType: .mp4) else { return false }
+
+    let writer: AVAssetWriter
+    do {
+      writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+    } catch {
+      writerError = error
+      NSLog("makeWriter failed: \(error)")
+      return false
+    }
     let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
       AVVideoCodecKey: AVVideoCodecType.h264,
       AVVideoWidthKey: width,
       AVVideoHeightKey: height,
     ])
     input.expectsMediaDataInRealTime = true
-    guard writer.canAdd(input) else { return false }
+    guard writer.canAdd(input) else {
+      writerError = NSError(
+        domain: "recorder", code: -1,
+        userInfo: [NSLocalizedDescriptionKey: "writer cannot add video input"]
+      )
+      return false
+    }
     writer.add(input)
     pixelBufferAdaptor = AVAssetWriterInputPixelBufferAdaptor(
       assetWriterInput: input,
@@ -368,7 +390,11 @@ final class RecorderController: NSObject {
         kCVPixelBufferHeightKey as String: height,
       ]
     )
-    guard writer.startWriting() else { return false }
+    guard writer.startWriting() else {
+      writerError = writer.error
+      NSLog("startWriting failed: \(String(describing: writer.error))")
+      return false
+    }
     assetWriter = writer
     videoInput = input
     firstFrameSize = CGSize(width: width, height: height)
@@ -376,37 +402,42 @@ final class RecorderController: NSObject {
   }
 
   private func stopRecording(result: @escaping FlutterResult) {
-    guard isRecording, let writer = assetWriter, let url = outputURL else {
+    guard isRecording else {
       result(FlutterError(code: "state", message: "not recording", details: nil))
       return
     }
     isRecording = false
     watermarkLines = []
-    videoInput?.markAsFinished()
 
-    // 一帧都没写进去（相机还没出画面就被结束），finishWriting 会失败且文件为空。
-    // 直接取消并回错，避免 Dart 侧永远等一个不会来的结果。
-    guard recordingStartTime != nil else {
-      writer.cancelWriting()
+    // writer 没建起来（相机没出画面、或建 writer 失败）：
+    // 此时没有任何有效数据，删掉残留文件并报错，不要交出一个打不开的空 mp4。
+    guard let writer = assetWriter, let url = outputURL, recordingStartTime != nil else {
+      let reason = writerError?.localizedDescription ?? "no frames captured"
+      let leftover = outputURL
       cleanupWriter()
+      if let leftover { try? FileManager.default.removeItem(at: leftover) }
       DispatchQueue.main.async {
-        result(FlutterError(code: "empty", message: "no frames captured", details: nil))
+        result(FlutterError(code: "empty", message: reason, details: nil))
         self.eventSink?(["type": "state", "status": "previewing"])
       }
       return
     }
+
+    videoInput?.markAsFinished()
 
     writer.finishWriting { [weak self] in
       guard let self else { return }
       let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
       let hash = (try? Data(contentsOf: url)).map { SHA256.hash($0) } ?? ""
       let failed = writer.status == .failed
+      let saveError = writer.error
       self.cleanupWriter()
       DispatchQueue.main.async {
         if failed || size == 0 {
+          try? FileManager.default.removeItem(at: url)
           result(FlutterError(
             code: "io",
-            message: writer.error?.localizedDescription ?? "writer finished without data",
+            message: saveError?.localizedDescription ?? "writer finished without data",
             details: nil
           ))
         } else {
@@ -427,6 +458,8 @@ final class RecorderController: NSObject {
     pixelBufferAdaptor = nil
     outputURL = nil
     recordingStartTime = nil
+    firstFrameSize = nil
+    writerError = nil
   }
 
   // MARK: - Debug injection
@@ -617,6 +650,9 @@ extension RecorderController: AVCaptureVideoDataOutputSampleBufferDelegate {
     }
   }
 
+  /// 每帧复用，CIContext 创建开销大，逐帧 new 会拖垮帧率。
+  private static let ciContext = CIContext(options: [.cacheIntermediates: false])
+
   /// 把水印烧进画面：时间、模式+单号、打包员。文字规则见 RecordingMath。
   private func overlay(pixelBuffer: CVPixelBuffer) -> CVPixelBuffer? {
     let width = CVPixelBufferGetWidth(pixelBuffer)
@@ -626,23 +662,40 @@ extension RecorderController: AVCaptureVideoDataOutputSampleBufferDelegate {
       kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
       kCVPixelBufferWidthKey as String: width,
       kCVPixelBufferHeightKey as String: height,
+      // 编码器直接把这块内存上传给 GPU，必须是 IOSurface 支撑的，否则 append 会失败。
+      kCVPixelBufferIOSurfacePropertiesKey as String: [:] as CFDictionary,
     ]
-    CVPixelBufferCreate(
+    guard CVPixelBufferCreate(
       kCFAllocatorDefault, width, height,
       kCVPixelFormatType_32BGRA, attrs as CFDictionary, &output
-    )
-    guard let out = output,
-          let src = CIImage(cvPixelBuffer: pixelBuffer).cgImage,
+    ) == kCVReturnSuccess, let out = output else { return nil }
+
+    CVPixelBufferLockBaseAddress(out, [])
+    defer { CVPixelBufferUnlockBaseAddress(out, []) }
+
+    guard let base = CVPixelBufferGetBaseAddress(out),
           let ctx = CGContext(
-            data: CVPixelBufferGetBaseAddress(out),
+            data: base,
             width: width, height: height, bitsPerComponent: 8,
             bytesPerRow: CVPixelBufferGetBytesPerRow(out),
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
           )
-    else { return pixelBuffer }
+    else { return nil }
 
-    ctx.draw(src, in: CGRect(x: 0, y: 0, width: width, height: height))
+    // 空帧先把整块刷黑：CVPixelBuffer 的初始内存不保证是干净的，
+    // 万一下面的渲染失败，也不至于把随机内存写进视频。
+    ctx.setFillColor(CGColor(gray: 0, alpha: 1))
+    ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+
+    // 用 CIContext 渲染，避免 CIImage.cgImage 在色彩空间不匹配时返回 nil
+    // 导致整帧被丢掉——那会让视频里出现大片空白。
+    Self.ciContext.render(
+      CIImage(cvPixelBuffer: pixelBuffer),
+      to: out,
+      bounds: CGRect(x: 0, y: 0, width: width, height: height),
+      colorSpace: CGColorSpaceCreateDeviceRGB()
+    )
     let lines = RecordingMath.watermarkLines(
       now: Date(), businessLines: watermarkLines, formatter: timeFormatter
     )

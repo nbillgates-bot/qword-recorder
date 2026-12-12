@@ -71,6 +71,20 @@ final class AppStrings {
   String get leaveStopRecording => '停止录制并离开';
   String get leaveKeepRecording => '保持录制并离开';
 
+  // 录像详情
+  String get videoDetailTitle => '录像信息';
+  String get videoUntitled => '未识别单号';
+  String get videoTrackingNo => '快递单号';
+  String get videoKindLabel => '类型';
+  String get videoStartedAt => '录制时间';
+  String get videoDuration => '时长';
+  String get videoSize => '文件大小';
+  String get videoFingerprint => '视频指纹';
+  String get videoFingerprintMissing => '未生成';
+  String get videoNoLocalCopy => '这段录像的本机文件已不在，无法播放';
+  String get videoFileMissing => '视频文件不见了，可能已被清理';
+  String get videoCannotPlay => '视频无法播放';
+
   // 设置
   String get defaultOperatorName => '打包员A';
   String get settingsOperator => '打包员';

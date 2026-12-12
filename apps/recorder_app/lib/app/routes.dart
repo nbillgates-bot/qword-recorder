@@ -18,6 +18,9 @@ abstract final class AppRoutes {
 
   /// 证据库并直接聚焦扫码输入，供首页“扫码查找”使用。
   static const libraryScan = '$library?scan=1';
+
+  /// 录像详情（播放）。全屏页，不占导航分支，返回时回到来的那一页。
+  static const recordingDetail = '/recording';
 }
 
 /// 底部/侧边导航的序号，必须与 router.dart 里 branches 的顺序一致。
