@@ -7,6 +7,7 @@ import 'package:rec_recorder/rec_recorder.dart';
 import 'package:recorder_app/app/providers.dart';
 import 'package:recorder_app/features/record/application/record_controller.dart';
 import 'package:recorder_app/shared/recording_settings.dart';
+import 'package:recorder_app/shared/speaker.dart';
 
 const _no = 'SF1234567890';
 const _no2 = 'YT7710293845512';
@@ -20,6 +21,8 @@ void _run(
     final c = ProviderContainer(
       overrides: [
         recorderProvider.overrideWithValue(recorder),
+        // 播报会调到平台语音引擎，测试里换成静音实现。
+        speakerProvider.overrideWithValue(const SilentSpeaker()),
         // 打包员名字与水印读取数据库，这里给内存库，测试不碰磁盘。
         databaseProvider.overrideWithValue(AppDatabase.memory()),
         // 用内存仓库隔离数据库，控制器测试只关心流程本身。

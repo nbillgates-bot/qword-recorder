@@ -41,7 +41,7 @@
 
 | 名称 | 路径 | 用途 |
 |---|---|---|
-| `Recorder` | src/recorder.dart | 录制接口：预览、开始/结束/换水印、扫码事件流 |
+| `Recorder` | src/recorder.dart | 录制接口：预览、开始/结束/换水印/手电筒、扫码事件流 |
 | `RecorderState` / `RecordingRequest` / `RecordingOutput` / `ScanEvent` / `VideoQuality` | src/recorder.dart | 接口数据类型 |
 | `FakeRecorder` | src/fake_recorder.dart | 假实现，`simulateScan` 模拟扫码 |
 | `RecordingOutputMapper.toRecording` | src/recording_output_mapper.dart | 录制产出 → Recording（字段映射唯一出处） |
@@ -93,7 +93,8 @@
 |---|---|---|
 | `RecordingKindUi`（label/tone/icon） | shared/recording_kind_ui.dart | 录像类型的统一 UI 表现，禁止页面里各自 switch |
 | `RecordingTile` | shared/recording_tile.dart | 录像列表行（首页、证据库、录制页共用）；默认点开 `RecordingDetailPage` |
-| `RecordingDetailPage` | features/library/presentation/recording_detail_page.dart | 录像播放页：video_player 播放本机文件 + 元数据 |
+| `RecordingDetailPage` | features/library/presentation/recording_detail_page.dart | 录像播放页：进页自动播放、底部四操作（存相册/纠纷/删除/分享）、同单号多段切换 |
+| `Speaker` / `TtsSpeaker` / `SilentSpeaker` | shared/speaker.dart | 语音播报；识别到单号报尾号、重复单号提示。测试用静音实现 |
 | `AsyncValueView` | shared/async_value_view.dart | 加载/失败/数据三态 |
 | `ResultUnwrap.unwrapOrThrow` | shared/result_x.dart | Result → FutureProvider |
 | `RecordingSettings` / `recordingSettingsProvider` | shared/recording_settings.dart | 清晰度、无操作自动结束 |

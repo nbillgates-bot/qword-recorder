@@ -8,6 +8,7 @@ import '../../../app/providers.dart';
 import '../../../l10n/app_strings.dart';
 import '../../../shared/recording_kind_ui.dart';
 import '../../../shared/recording_settings.dart';
+import '../../../shared/speaker.dart';
 
 /// 录制是自动的，但必须由面单触发：识别到单号才开始录，
 /// 没有单号的画面不录——否则会存下一堆无主视频。
@@ -28,7 +29,7 @@ enum RecordPhase {
   failed,
 }
 
-enum RecordNoticeType { saved, autoStopped, invalidCode, failed }
+enum RecordNoticeType { saved, autoStopped, invalidCode, duplicate, failed }
 
 /// 一次性提示。id 递增，页面据此判断是否是新提示。
 final class RecordNotice {
@@ -174,11 +175,25 @@ class RecordController extends Notifier<RecordSessionState> {
     }
     // 换了一张面单：先结束并保存上一段，再开新的一段。
     await _finishCurrent(silent: true);
-    await _start(no);
+
+    // 同一个单号之前录过：照常录，但语音提示“重复录像”，
+    // 界面上也标出来。一个单号本来就允许多段视频（补录、退货）。
+    final isDuplicate = await _hasRecordedBefore(no);
+    await _start(no, isDuplicate: isDuplicate);
+  }
+
+  /// 这个单号是否已经有录像。查询失败按“没录过”处理——
+  /// 宁可少提示一次，也不要因为查库出错就阻止开录。
+  Future<bool> _hasRecordedBefore(String trackingNo) async {
+    final existing = await ref
+        .read(recordingRepositoryProvider)
+        .findByTrackingNo(trackingNo)
+        .then((r) => r.valueOrNull);
+    return existing != null && existing.isNotEmpty;
   }
 
   /// 单号已知才开录。没单号的画面不录，避免产生无主视频。
-  Future<void> _start(String trackingNo) async {
+  Future<void> _start(String trackingNo, {bool isDuplicate = false}) async {
     final kind = state.kind;
     final result = await _recorder.startRecording(
       RecordingRequest(
@@ -194,6 +209,14 @@ class RecordController extends Notifier<RecordSessionState> {
         phase: RecordPhase.capturing,
       );
       _armIdleTimer();
+      // 声音反馈：正常开录报尾号，重复单号明确提示，避免录了两遍还以为漏了。
+      final speaker = ref.read(speakerProvider);
+      if (isDuplicate) {
+        unawaited(speaker.speak(AppStrings.zh.speakDuplicate));
+        _notify(RecordNoticeType.duplicate, trackingNo);
+      } else {
+        unawaited(speaker.speak(AppStrings.zh.speakStart(trackingNo)));
+      }
     } else {
       state = state.copyWith(phase: RecordPhase.failed);
       _notify(RecordNoticeType.failed, trackingNo);

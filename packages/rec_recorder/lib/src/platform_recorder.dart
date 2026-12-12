@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:rec_core/rec_core.dart';
 
@@ -110,6 +111,26 @@ class PlatformRecorder implements Recorder {
   @override
   Future<Result<void>> updateWatermark(List<String> lines) =>
       _invoke('setWatermark', {'watermarkLines': lines});
+
+  /// 手电筒是常用操作，失败不该打断录制，所以这里不返回 Result，
+  /// 只回传实际状态，界面按它更新图标。
+  @override
+  Future<bool> toggleTorch() => _torchCall('toggleTorch');
+
+  @override
+  Future<bool> setTorch(bool on) => _torchCall('setTorch', {'on': on});
+
+  Future<bool> _torchCall(String method, [Map<String, Object?>? args]) async {
+    try {
+      final on = await RecorderChannels.method.invokeMethod<bool>(method, args);
+      return on ?? false;
+    } on PlatformException catch (e) {
+      debugPrint('torch call failed: $e');
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
 
   @override
   Future<Result<RecordingOutput>> stopRecording() async {

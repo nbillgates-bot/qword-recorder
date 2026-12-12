@@ -56,6 +56,18 @@ class FakeRecorder implements Recorder {
     return const Ok(null);
   }
 
+  /// 假的手电筒状态，测试可断言。
+  bool torchOn = false;
+
+  @override
+  Future<bool> toggleTorch() async => setTorch(!torchOn);
+
+  @override
+  Future<bool> setTorch(bool on) async {
+    torchOn = on;
+    return on;
+  }
+
   /// 当前水印行。开录时写入，之后可由 updateWatermark 替换。
   List<String> watermarkLines = const [];
 

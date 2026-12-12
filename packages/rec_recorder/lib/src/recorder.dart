@@ -94,5 +94,11 @@ abstract interface class Recorder {
 
   Future<Result<RecordingOutput>> stopRecording();
 
+  /// 切换手电筒，返回切换后的状态。设备没有手电筒时返回 false。
+  Future<bool> toggleTorch();
+
+  /// 设置手电筒开关，返回实际生效的状态。
+  Future<bool> setTorch(bool on);
+
   Future<void> dispose();
 }

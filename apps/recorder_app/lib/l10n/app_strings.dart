@@ -21,7 +21,8 @@ final class AppStrings {
   String get tagLocalOnly => '仅本机';
 
   // 首页
-  String get homeGreeting => '今日概况';
+  String get homeGreeting => '收发录';
+  String get homeSubtitle => '打包拆包全程自动录像，全程存证据';
   String get summaryToday => '今日';
   String get summaryShipment => '发';
   String get summaryReturn => '退';
@@ -38,6 +39,10 @@ final class AppStrings {
   // 证据库
   String get searchHint => '输入或扫描单号';
   String get scanTooltip => '扫码查找';
+  String get filterDisputed => '纠纷中';
+  String get filterDisputedAll => '纠纷';
+  String get emptyDisputedTitle => '暂无纠纷录像';
+  String get emptyDisputedMessage => '在录像详情里可以把某段标记为纠纷证据';
   String get filterAll => '全部';
   String get onlyDisputed => '只看纠纷中';
   String get emptyLibraryTitle => '还没有录像';
@@ -53,8 +58,10 @@ final class AppStrings {
   String get recordAutoSplitHint => '换下一个包裹时，扫到新面单会自动结束上一单并开始录新的一单';
   String get recordModeLocked => '录制中不能切换模式';
   String get recordStop => '结束录制';
+  String get recordTorch => '手电筒';
   String get recordSimulateScan => '模拟扫码';
   String get recordManualInput => '手动输入单号';
+  String get recordManualInputHint => '输入或扫描单号，回车即开录';
   String get recordInjectLabel => '注入测试面单';
   String get recordSessionList => '本次录制';
   String get recordSessionEmpty => '本次还没有录像';
@@ -63,6 +70,13 @@ final class AppStrings {
   String recordSaved(String no) => '已保存 $no';
   String recordAutoStopped(String no) => '长时间无操作，已自动结束并保存 $no';
   String recordInvalidCode(String raw) => '无法识别的单号：$raw';
+  String recordDuplicate(String no) => '重复录像：$no';
+  /// 语音播报：识别到新单号。
+  String speakStart(String no) => '尾号${_tail(no)}开始录制';
+  /// 语音播报：该单号已有录像。
+  String get speakDuplicate => '重复录像';
+  String _tail(String no) =>
+      no.length <= 4 ? no : no.substring(no.length - 4);
   String recordFailed(String no) => '录制失败：$no';
 
   // 录制中切换页面
@@ -84,6 +98,20 @@ final class AppStrings {
   String get videoNoLocalCopy => '这段录像的本机文件已不在，无法播放';
   String get videoFileMissing => '视频文件不见了，可能已被清理';
   String get videoCannotPlay => '视频无法播放';
+  String get videoDelete => '删除';
+  String get videoSaveToGallery => '保存到相册';
+  String get videoShare => '分享';
+  String get videoMarkDisputed => '标记为纠纷';
+  String get videoUnmarkDisputed => '取消纠纷标记';
+  String get videoDeleteTitle => '删除这段录像？';
+  String get videoDeleteMessage => '视频文件会从本机删除，删除后无法恢复。';
+  String get videoDeleted => '已删除';
+  String get videoSavedToGallery => '已保存到相册';
+  String get videoSaveFailed => '保存失败';
+  String get videoShareFailed => '分享失败';
+  String get videoMarkedDisputed => '已标记为纠纷';
+  String get videoUnmarkedDisputed => '已取消纠纷标记';
+  String get videoSegmentsTitle => '该单号的全部录像';
 
   // 设置
   String get defaultOperatorName => '打包员A';

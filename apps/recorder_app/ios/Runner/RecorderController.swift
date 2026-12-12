@@ -59,6 +59,25 @@ final class RecorderController: NSObject {
   /// writer 创建失败的原因。非空时 stopRecording 直接报错，不产出空文件。
   private var writerError: Error?
 
+  /// 每帧复用，CIContext 创建开销大，逐帧 new 会拖垮帧率。
+  private static let ciContext = CIContext(options: [.cacheIntermediates: false])
+
+  /// 手电筒当前状态，供 Dart 侧查询。
+  private var torchOn = false
+
+  /// 自上次主动对焦以来过了多少帧。每隔一段时间重新对一次画面中心。
+  private var framesSinceFocus = 0
+
+  /// 水印文字图缓存。按秒缓存：时间戳每秒才变一次，同一秒内复用同一张图，
+  /// 避免每帧都排版一次文字（30fps 下这是明显开销）。
+  private var watermarkCache: (second: Int, image: CIImage)?
+
+  /// 改水印文字时同时清缓存，否则单号换了画面还是上一单的字。
+  private func updateWatermarkLines(_ lines: [String]) {
+    watermarkLines = lines
+    watermarkCache = nil
+  }
+
   private let timeFormatter: DateFormatter = {
     let f = DateFormatter()
     f.dateFormat = "yyyy-MM-dd HH:mm:ss"
@@ -113,8 +132,15 @@ final class RecorderController: NSObject {
     case "setWatermark":
       // 先开录后识别：开录时可能还不知道单号，识别到之后再改烧进画面的文字。
       let lines = (call.arguments as? [String: Any])?["watermarkLines"] as? [String] ?? []
-      watermarkLines = lines
+      updateWatermarkLines(lines)
       result(nil)
+    case "setTorch":
+      let on = (call.arguments as? [String: Any])?["on"] as? Bool ?? false
+      let actual = self.setTorch(on)
+      result(actual)
+    case "toggleTorch":
+      let actual = self.setTorch(!self.torchOn)
+      result(actual)
     case "setZoom":
       let zoom = (call.arguments as? [String: Any])?["zoom"] as? Double ?? 1
       setZoom(CGFloat(zoom))
@@ -269,9 +295,10 @@ final class RecorderController: NSObject {
       if device.isFocusModeSupported(.continuousAutoFocus) {
         device.focusMode = .continuousAutoFocus
       }
-      // 近距拍摄：允许镜头走到最近对焦距离，面单贴镜头时才拍得清条码。
+      // 不要设 .near。之前锁死近距对焦，结果面单拿远一点就再也合不上焦。
+      // 默认的 .none 让相机在整个对焦范围内自己找，近距离交给下面的自动切镜头。
       if device.isAutoFocusRangeRestrictionSupported {
-        device.autoFocusRangeRestriction = .near
+        device.autoFocusRangeRestriction = .none
       }
       if device.isExposureModeSupported(.continuousAutoExposure) {
         device.exposureMode = .continuousAutoExposure
@@ -281,6 +308,55 @@ final class RecorderController: NSObject {
       NSLog("configureFocus failed: \(error)")
     }
     enableAutoMacroSwitching(device)
+  }
+
+  /// 强制对画面中心做一次对焦。
+  ///
+  /// 关键点：这一步不能等“识别到条码”才做。之前只在 handle(barcode) 里触发，
+  /// 于是成了死循环——对不上焦就识别不到，识别不到就不去对焦，面单永远拍不清。
+  /// 现在改成周期性主动对焦，画面中心附近的东西先对上焦，条码才识别得出来。
+  private func focusCenter() {
+    sessionQueue.async { [weak self] in
+      guard let self, let device = self.videoDevice else { return }
+      do {
+        try device.lockForConfiguration()
+        if device.isFocusPointOfInterestSupported {
+          device.focusPointOfInterest = CGPoint(x: 0.5, y: 0.5)
+        }
+        if device.isFocusModeSupported(.autoFocus) {
+          device.focusMode = .autoFocus
+          // 对焦一次后会停在 .autoFocus，这里立刻切回连续对焦，
+          // 面单移动时还能继续跟焦。
+          device.focusMode = .continuousAutoFocus
+        }
+        if device.isExposurePointOfInterestSupported {
+          device.exposurePointOfInterest = CGPoint(x: 0.5, y: 0.5)
+          if device.isExposureModeSupported(.continuousAutoExposure) {
+            device.exposureMode = .continuousAutoExposure
+          }
+        }
+        device.unlockForConfiguration()
+      } catch {
+        NSLog("focusCenter failed: \(error)")
+      }
+    }
+  }
+
+  /// 手电筒开关。返回切换后的状态。
+  private func setTorch(_ enabled: Bool) -> Bool {
+    guard let device = videoDevice, device.hasTorch, device.isTorchAvailable else {
+      return false
+    }
+    do {
+      try device.lockForConfiguration()
+      device.torchMode = enabled ? .on : .off
+      device.unlockForConfiguration()
+      torchOn = enabled
+      return enabled
+    } catch {
+      NSLog("setTorch failed: \(error)")
+      return torchOn
+    }
   }
 
   /// 允许虚拟相机自动切到超广角拍近处。
@@ -345,7 +421,7 @@ final class RecorderController: NSObject {
     let url = dir.appendingPathComponent("\(safe)_\(Int(Date().timeIntervalSince1970)).mp4")
 
     outputURL = url
-    watermarkLines = lines
+    updateWatermarkLines(lines)
     recordingStartTime = nil
     assetWriter = nil
     videoInput = nil
@@ -413,7 +489,7 @@ final class RecorderController: NSObject {
       return
     }
     isRecording = false
-    watermarkLines = []
+    updateWatermarkLines([])
 
     // writer 没建起来（相机没出画面、或建 writer 失败）：
     // 此时没有任何有效数据，删掉残留文件并报错，不要交出一个打不开的空 mp4。
@@ -654,15 +730,64 @@ extension RecorderController: AVCaptureVideoDataOutputSampleBufferDelegate {
       detectBarcode(in: pixelBuffer)
       relaxZoomIfIdle()
     }
+
+    // 先对上焦，条码才识别得出来。这里不等识别结果，定期主动对一次画面中心；
+    // 否则对不上焦就识别不到、识别不到就不对焦，面单永远拍不清。
+    framesSinceFocus += 1
+    if framesSinceFocus >= analyzeEveryFrames * 3 {
+      framesSinceFocus = 0
+      focusCenter()
+    }
   }
 
-  /// 每帧复用，CIContext 创建开销大，逐帧 new 会拖垮帧率。
-  private static let ciContext = CIContext(options: [.cacheIntermediates: false])
+  /// 改水印文字时同时清缓存，否则单号换了画面还是上一单的字。
+  /// 把水印文字画成一张全屏透明图，方向由 UIKit 保证是正的。
+  ///
+  /// 之前是直接在像素缓冲区上用 CGContext 画字，结果字是反的：
+  /// CGContext 的原点在左下，而 CVPixelBuffer 的内存是自上而下的，
+  /// 两套坐标系叠在一起，字就被上下翻过来了。改成先画成 UIImage 再交给
+  /// Core Image 合成，两边走同一套渲染路径，方向一定一致。
+  private func watermarkImage(width: Int, height: Int, now: Date) -> CIImage? {
+    let second = Int(now.timeIntervalSince1970)
+    if let cached = watermarkCache, cached.second == second { return cached.image }
 
-  /// 把水印烧进画面：时间、模式+单号、打包员。文字规则见 RecordingMath。
+    let size = CGSize(width: CGFloat(width), height: CGFloat(height))
+    let lines = RecordingMath.watermarkLines(
+      now: now, businessLines: watermarkLines, formatter: timeFormatter
+    )
+    let fontSize = size.height * 0.028
+    let attrs: [NSAttributedString.Key: Any] = [
+      .font: UIFont.monospacedSystemFont(ofSize: fontSize, weight: .semibold),
+      .foregroundColor: UIColor.white,
+    ]
+    // 加一圈描边，浅色面单上白字才不会糊成一片。
+    let shadow = NSShadow()
+    shadow.shadowColor = UIColor.black.withAlphaComponent(0.85)
+    shadow.shadowBlurRadius = fontSize * 0.35
+    shadow.shadowOffset = .zero
+
+    let renderer = UIGraphicsImageRenderer(size: size)
+    let image = renderer.image { _ in
+      var y = size.height * 0.06
+      for line in lines {
+        var lineAttrs = attrs
+        lineAttrs[.shadow] = shadow
+        let str = NSAttributedString(string: line, attributes: lineAttrs)
+        str.draw(at: CGPoint(x: size.width * 0.03, y: y))
+        y += str.size().height * 1.3
+      }
+    }
+    guard let cg = image.cgImage else { return nil }
+    let ci = CIImage(cgImage: cg)
+    watermarkCache = (second, ci)
+    return ci
+  }
+
+  /// 把水印烧进画面：时间、模式+单号、打包员。整个合成走 Core Image。
   private func overlay(pixelBuffer: CVPixelBuffer) -> CVPixelBuffer? {
     let width = CVPixelBufferGetWidth(pixelBuffer)
     let height = CVPixelBufferGetHeight(pixelBuffer)
+    let bounds = CGRect(x: 0, y: 0, width: width, height: height)
     var output: CVPixelBuffer?
     let attrs: [String: Any] = [
       kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
@@ -676,49 +801,13 @@ extension RecorderController: AVCaptureVideoDataOutputSampleBufferDelegate {
       kCVPixelFormatType_32BGRA, attrs as CFDictionary, &output
     ) == kCVReturnSuccess, let out = output else { return nil }
 
-    CVPixelBufferLockBaseAddress(out, [])
-    defer { CVPixelBufferUnlockBaseAddress(out, []) }
-
-    guard let base = CVPixelBufferGetBaseAddress(out),
-          let ctx = CGContext(
-            data: base,
-            width: width, height: height, bitsPerComponent: 8,
-            bytesPerRow: CVPixelBufferGetBytesPerRow(out),
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
-          )
-    else { return nil }
-
-    // 空帧先把整块刷黑：CVPixelBuffer 的初始内存不保证是干净的，
-    // 万一下面的渲染失败，也不至于把随机内存写进视频。
-    ctx.setFillColor(CGColor(gray: 0, alpha: 1))
-    ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
-
-    // 用 CIContext 渲染，避免 CIImage.cgImage 在色彩空间不匹配时返回 nil
-    // 导致整帧被丢掉——那会让视频里出现大片空白。
-    Self.ciContext.render(
-      CIImage(cvPixelBuffer: pixelBuffer),
-      to: out,
-      bounds: CGRect(x: 0, y: 0, width: width, height: height),
-      colorSpace: CGColorSpaceCreateDeviceRGB()
-    )
-    let lines = RecordingMath.watermarkLines(
-      now: Date(), businessLines: watermarkLines, formatter: timeFormatter
-    )
-    let fontSize = CGFloat(height) * 0.028
-    let attrsText: [NSAttributedString.Key: Any] = [
-      .font: UIFont.monospacedSystemFont(ofSize: fontSize, weight: .semibold),
-      .foregroundColor: UIColor.white,
-    ]
-    UIGraphicsPushContext(ctx)
-    var y = CGFloat(height) * 0.06
-    for line in lines.reversed() {
-      let str = NSAttributedString(string: line, attributes: attrsText)
-      let size = str.size()
-      str.draw(at: CGPoint(x: CGFloat(width) * 0.03, y: y))
-      y += size.height * 1.3
+    var frame = CIImage(cvPixelBuffer: pixelBuffer)
+    if let wm = watermarkImage(width: width, height: height, now: Date()) {
+      frame = wm.composited(over: frame)
     }
-    UIGraphicsPopContext()
+    Self.ciContext.render(
+      frame, to: out, bounds: bounds, colorSpace: CGColorSpaceCreateDeviceRGB()
+    )
     return out
   }
 }

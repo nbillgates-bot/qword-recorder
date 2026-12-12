@@ -1,53 +1,70 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:gal/gal.dart';
+import 'package:go_router/go_router.dart';
 import 'package:rec_core/rec_core.dart';
 import 'package:rec_ui/rec_ui.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:video_player/video_player.dart';
 
+import '../../../app/providers.dart';
 import '../../../l10n/strings_ext.dart';
 import '../../../shared/recording_kind_ui.dart';
+import '../../../shared/recording_tile.dart';
+import '../application/detail_providers.dart';
 
-/// 录像详情：播放视频 + 元数据。证据库和录制页的列表点进来都到这里。
+/// 录像详情：进来即自动播放，下面挂单号的全部片段和操作。
 ///
-/// 播放的是本机文件（StorageKind.device）。备份到局域网或网盘的位置暂不支持
-/// 直接播放——那些位置要先下载回本机。
-class RecordingDetailPage extends StatefulWidget {
+/// 一个单号可以有多段录像（补录、退货），这里列全，点哪段播哪段。
+class RecordingDetailPage extends ConsumerStatefulWidget {
   const RecordingDetailPage({super.key, required this.recording});
 
   final Recording recording;
 
   @override
-  State<RecordingDetailPage> createState() => _RecordingDetailPageState();
+  ConsumerState<RecordingDetailPage> createState() =>
+      _RecordingDetailPageState();
 }
 
-class _RecordingDetailPageState extends State<RecordingDetailPage> {
-  VideoPlayerController? _controller;
+class _RecordingDetailPageState extends ConsumerState<RecordingDetailPage> {
+  late Recording _current = widget.recording;
+  VideoPlayerController? _player;
   String? _error;
-
-  /// 本机文件路径。没有本机副本时为空，界面提示不可播放。
-  String? get _localPath {
-    for (final l in widget.recording.locations) {
-      if (l.kind == StorageKind.device && l.uri.isNotEmpty) return l.uri;
-    }
-    return null;
-  }
+  bool _busy = false;
 
   @override
   void initState() {
     super.initState();
-    _open();
+    // 让同单号片段列表能拿到当前单号。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        ref.read(currentRecordingProvider.notifier).set(_current);
+      }
+    });
+    _open(_current);
   }
 
-  Future<void> _open() async {
-    final path = _localPath;
+  @override
+  void dispose() {
+    _player?.dispose();
+    super.dispose();
+  }
+
+  Future<void> _open(Recording recording) async {
+    final old = _player;
+    _player = null;
+    if (mounted) setState(() => _error = null);
+    await old?.dispose();
+
+    final path = _localPathFor(recording);
     if (path == null) {
-      setState(() => _error = context.s.videoNoLocalCopy);
+      if (mounted) setState(() => _error = context.s.videoNoLocalCopy);
       return;
     }
-    // 文件可能已被清理或同步走，先确认存在，否则播放器会给出难懂的报错。
     if (!File(path).existsSync()) {
-      setState(() => _error = context.s.videoFileMissing);
+      if (mounted) setState(() => _error = context.s.videoFileMissing);
       return;
     }
     final controller = VideoPlayerController.file(File(path));
@@ -63,23 +80,156 @@ class _RecordingDetailPageState extends State<RecordingDetailPage> {
       await controller.dispose();
       return;
     }
-    // 证据视频通常不长，进来直接播，省一次点击。
+    // 证据视频通常不长，进来直接播，不用再点一次播放。
+    await controller.setLooping(false);
     await controller.play();
-    setState(() => _controller = controller);
+    setState(() {
+      _player = controller;
+      _current = recording;
+    });
+    ref.read(currentRecordingProvider.notifier).set(recording);
   }
 
-  @override
-  void dispose() {
-    _controller?.dispose();
-    super.dispose();
+  String? _localPathFor(Recording r) {
+    for (final l in r.locations) {
+      if (l.kind == StorageKind.device && l.uri.isNotEmpty) return l.uri;
+    }
+    return null;
+  }
+
+  void _toast(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  /// 所有会改数据或碰系统能力（相册、分享）的操作共用：置忙 → 执行 → 取消忙。
+  Future<void> _run(Future<String?> Function() action) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    String? message;
+    try {
+      message = await action();
+    } on Object catch (e) {
+      message = '$e';
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (message != null) _toast(message);
+  }
+
+  Future<void> _toggleDisputed() async {
+    final s = context.s;
+    await _run(() async {
+      final tags = {..._current.tags};
+      final wasDisputed = tags.contains(RecordingTags.disputed);
+      wasDisputed ? tags.remove(RecordingTags.disputed) : tags.add(RecordingTags.disputed);
+      final updated = _current.copyWith(
+        tags: tags,
+        meta: _current.meta.touch(
+          deviceId: _current.meta.deviceId,
+          now: DateTime.now(),
+        ),
+      );
+      final saved =
+          (await ref.read(recordingRepositoryProvider).save(updated)).valueOrNull;
+      if (saved == null) return s.videoSaveFailed;
+      if (mounted) setState(() => _current = saved);
+      return wasDisputed ? s.videoUnmarkedDisputed : s.videoMarkedDisputed;
+    });
+  }
+
+  Future<void> _saveToGallery() async {
+    final s = context.s;
+    await _run(() async {
+      final path = _localPathFor(_current);
+      if (path == null || !File(path).existsSync()) return s.videoFileMissing;
+      final granted = await Gal.requestAccess();
+      if (!granted) return s.videoSaveFailed;
+      await Gal.putVideo(path, album: s.appName);
+      return s.videoSavedToGallery;
+    });
+  }
+
+  Future<void> _share() async {
+    final s = context.s;
+    await _run(() async {
+      final path = _localPathFor(_current);
+      if (path == null || !File(path).existsSync()) return s.videoFileMissing;
+      await Share.shareXFiles([XFile(path)], subject: _current.trackingNo);
+      return null;
+    });
+  }
+
+  Future<void> _delete() async {
+    final s = context.s;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(s.videoDeleteTitle),
+        content: Text(s.videoDeleteMessage),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(s.cancel),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(s.videoDelete),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await _run(() async {
+      // 先删文件再删记录：文件删不掉时保留记录，用户还能再试一次。
+      final path = _localPathFor(_current);
+      if (path != null) {
+        final file = File(path);
+        if (file.existsSync()) {
+          try {
+            file.deleteSync();
+          } on Object catch (e) {
+            return '${s.videoDelete}: $e';
+          }
+        }
+      }
+      final result =
+          await ref.read(recordingRepositoryProvider).delete(_current.id);
+      if (!result.isOk) return s.videoSaveFailed;
+      if (!mounted) return null;
+      // 详情页是盖在列表上的，删完退回列表，列表会随数据变化自动刷新。
+      context.pop();
+      return null;
+    });
+  }
+
+  /// 在同一页换播另一段，播放器重开，页面不重建。
+  void _selectSegment(Recording r) {
+    if (r.id == _current.id) return;
+    _open(r);
   }
 
   @override
   Widget build(BuildContext context) {
     final s = context.s;
-    final r = widget.recording;
     return Scaffold(
-      appBar: AppBar(title: Text(r.trackingNo.isEmpty ? s.videoUntitled : r.trackingNo)),
+      appBar: AppBar(
+        title: Text(_current.trackingNo.isEmpty ? s.videoUntitled : _current.trackingNo),
+        actions: [
+          if (_busy)
+            const Padding(
+              padding: EdgeInsets.only(right: AppSpacing.lg),
+              child: Center(
+                child: SizedBox.square(
+                  dimension: AppIconSizes.md,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+              ),
+            ),
+        ],
+      ),
       body: ListView(
         padding: const EdgeInsets.only(bottom: AppSpacing.xxl),
         children: [
@@ -88,19 +238,28 @@ class _RecordingDetailPageState extends State<RecordingDetailPage> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 const SizedBox(height: AppSpacing.sm),
-                _Player(controller: _controller, error: _error),
+                _Player(controller: _player, error: _error),
                 const SizedBox(height: AppSpacing.lg),
-                _Meta(recording: r),
+                _Meta(recording: _current),
+                _Segments(currentId: _current.id, onSelect: _selectSegment),
               ],
             ),
           ),
         ],
       ),
+      // 操作放底部常驻：视频很长时不用滚回去找按钮。
+      bottomNavigationBar: _Actions(
+        recording: _current,
+        onSave: _saveToGallery,
+        onToggleDisputed: _toggleDisputed,
+        onDelete: _delete,
+        onShare: _share,
+      ),
     );
   }
 }
 
-/// 播放区：有控制器时显示视频 + 控制条，否则显示错误或加载中。
+/// 播放区：有控制器时显示视频 + 进度条，否则显示错误或加载中。
 class _Player extends StatelessWidget {
   const _Player({required this.controller, required this.error});
 
@@ -130,9 +289,7 @@ class _Player extends StatelessWidget {
               ),
             (final VideoPlayerController p, _) when p.value.isInitialized =>
               _VideoSurface(controller: p),
-            _ => Center(
-                child: CircularProgressIndicator(color: c.onPreview),
-              ),
+            _ => Center(child: CircularProgressIndicator(color: c.onPreview)),
           },
         ),
       ),
@@ -156,10 +313,12 @@ class _VideoSurface extends StatelessWidget {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          Center(child: AspectRatio(
-            aspectRatio: controller.value.aspectRatio,
-            child: VideoPlayer(controller),
-          )),
+          Center(
+            child: AspectRatio(
+              aspectRatio: controller.value.aspectRatio,
+              child: VideoPlayer(controller),
+            ),
+          ),
           Positioned(
             left: 0,
             right: 0,
@@ -187,6 +346,125 @@ class _VideoSurface extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// 底部常驻操作栏。顺序固定：保存到相册 → 纠纷标记 → 删除 → 分享。
+/// 每个按钮等宽平分，四列铺满，不换行。
+class _Actions extends StatelessWidget {
+  const _Actions({
+    required this.recording,
+    required this.onSave,
+    required this.onToggleDisputed,
+    required this.onDelete,
+    required this.onShare,
+  });
+
+  final Recording recording;
+  final VoidCallback onSave;
+  final VoidCallback onToggleDisputed;
+  final VoidCallback onDelete;
+  final VoidCallback onShare;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.s;
+    final c = context.colors;
+    final isDisputed = recording.isDisputed;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: c.surface,
+        border: Border(top: BorderSide(color: c.border)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.sm,
+            vertical: AppSpacing.sm,
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: _Action(
+                  icon: Icons.download_outlined,
+                  label: s.videoSaveToGallery,
+                  onTap: onSave,
+                ),
+              ),
+              Expanded(
+                child: _Action(
+                  icon: isDisputed
+                      ? Icons.report_off_outlined
+                      : Icons.report_outlined,
+                  label: isDisputed ? s.videoUnmarkDisputed : s.videoMarkDisputed,
+                  color: isDisputed ? c.danger : null,
+                  onTap: onToggleDisputed,
+                ),
+              ),
+              Expanded(
+                child: _Action(
+                  icon: Icons.delete_outline_rounded,
+                  label: s.videoDelete,
+                  color: c.danger,
+                  onTap: onDelete,
+                ),
+              ),
+              Expanded(
+                child: _Action(
+                  icon: Icons.ios_share_rounded,
+                  label: s.videoShare,
+                  onTap: onShare,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 底部操作栏的一格：图标在上、文字在下，竖排更省横向空间，
+/// 四个中文标签（保存到相册 / 标记为纠纷 / 删除 / 分享）在窄屏也放得下。
+class _Action extends StatelessWidget {
+  const _Action({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.color,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final fg = color ?? c.textPrimary;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: AppRadius.mdAll,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: AppIconSizes.lg, color: fg),
+            const SizedBox(height: AppSpacing.xxs),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: AppTextStyles.caption.copyWith(color: fg),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -231,6 +509,61 @@ class _Meta extends StatelessWidget {
             ),
           ),
       ],
+    );
+  }
+}
+
+/// 同一单号的其他录像。只有多段时才显示，一段时不占地方。
+/// 点其中一段直接在这一页换播，不再叠一层页面。
+class _Segments extends ConsumerWidget {
+  const _Segments({required this.currentId, required this.onSelect});
+
+  final String currentId;
+  final ValueChanged<Recording> onSelect;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final s = context.s;
+    final list =
+        ref.watch(segmentsProvider).asData?.value ?? const <Recording>[];
+    if (list.length < 2) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: AppSpacing.lg),
+      child: RecGroupedList(
+        title: s.videoSegmentsTitle,
+        children: [
+          for (final r in list)
+            if (r.id == currentId)
+              // 当前正在播的这一段不重复给入口，避免点了没反应。
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.lg,
+                  vertical: AppSpacing.md,
+                ),
+                child: Row(
+                  children: [
+                    Text(
+                      formatShortDateTime(r.startedAt),
+                      style: AppTextStyles.mono.copyWith(
+                        color: context.colors.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    RecTag(label: s.filterAll, tone: RecTone.brand),
+                    const Spacer(),
+                    Text(
+                      formatBytes(r.sizeBytes),
+                      style: AppTextStyles.caption.copyWith(
+                        color: context.colors.textMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            else
+              RecordingTile(recording: r, onTap: () => onSelect(r)),
+        ],
+      ),
     );
   }
 }

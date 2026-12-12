@@ -12,9 +12,17 @@ import '../../application/record_controller.dart';
 
 /// 相机预览区：真实相机纹理 + 状态角标 + 水印预览 + 调试浮层。
 class RecordPreview extends ConsumerStatefulWidget {
-  const RecordPreview({super.key, this.aspectRatio = 4 / 3});
+  const RecordPreview({
+    super.key,
+    this.aspectRatio = 4 / 3,
+    this.fill = false,
+  });
 
   final double aspectRatio;
+
+  /// 铺满父容器（不看 aspectRatio，用 BoxFit.cover 裁切）。
+  /// 手机录制页用它让镜头占满整屏，所见即录到的。
+  final bool fill;
 
   @override
   ConsumerState<RecordPreview> createState() => _RecordPreviewState();
@@ -53,10 +61,8 @@ class _RecordPreviewState extends ConsumerState<RecordPreview> {
       recordControllerProvider.select((s) => s.recorder),
     );
     final texture = ref.watch(previewTextureProvider);
-    return AspectRatio(
-      aspectRatio: widget.aspectRatio,
-      child: ClipRRect(
-        borderRadius: AppRadius.lgAll,
+    final content = ClipRRect(
+        borderRadius: widget.fill ? BorderRadius.zero : AppRadius.lgAll,
         child: ColoredBox(
           color: c.preview,
           child: Stack(
@@ -92,8 +98,11 @@ class _RecordPreviewState extends ConsumerState<RecordPreview> {
             ],
           ),
         ),
-      ),
-    );
+      );
+
+    // 铺满模式由外层给高度；非铺满模式按宽高比撑开。
+    if (widget.fill) return SizedBox.expand(child: content);
+    return AspectRatio(aspectRatio: widget.aspectRatio, child: content);
   }
 }
 

@@ -9,8 +9,26 @@ import '../../../shared/recording_kind_ui.dart';
 import '../../../shared/recording_tile.dart';
 import '../application/library_providers.dart';
 
-/// 证据库：按单号、类型、是否纠纷检索录像。
-/// 首页的“查证据 / 扫码查找”会带上 initialKeyword 或 autofocusSearch 进入。
+/// 证据库顶部的分类：全部 / 发货 / 退货 / 纠纷。
+///
+/// 用一个枚举表达四种组合，避免“类型筛选 + 纠纷开关”两个控件互相打架
+/// （比如同时选了“发货”又开了“只看纠纷”再关掉类型，语义就模糊了）。
+enum LibraryCategory {
+  all,
+  shipment,
+  returnInspection,
+  disputed;
+
+  RecordingKind? get kind => switch (this) {
+        LibraryCategory.shipment => RecordingKind.shipment,
+        LibraryCategory.returnInspection => RecordingKind.returnInspection,
+        _ => null,
+      };
+
+  bool get onlyDisputed => this == LibraryCategory.disputed;
+}
+
+/// 证据库：按单号检索，用顶部四个分类切换口径。
 class LibraryPage extends ConsumerStatefulWidget {
   const LibraryPage({
     super.key,
@@ -39,7 +57,6 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     super.initState();
     final keyword = widget.initialKeyword;
     if (keyword != null && keyword.isNotEmpty) {
-      // 首页带了关键词进来：直接作为筛选条件，不用再输一遍。
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           ref.read(libraryFilterProvider.notifier).setKeyword(keyword);
@@ -58,6 +75,22 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     _searchController.dispose();
     _focusNode.dispose();
     super.dispose();
+  }
+
+  LibraryCategory get _category {
+    final f = ref.watch(libraryFilterProvider);
+    if (f.onlyDisputed) return LibraryCategory.disputed;
+    return switch (f.kind) {
+      RecordingKind.shipment => LibraryCategory.shipment,
+      RecordingKind.returnInspection => LibraryCategory.returnInspection,
+      null => LibraryCategory.all,
+    };
+  }
+
+  void _selectCategory(LibraryCategory category) {
+    final n = ref.read(libraryFilterProvider.notifier);
+    n.setKind(category.kind);
+    n.setOnlyDisputed(category.onlyDisputed);
   }
 
   @override
@@ -79,28 +112,24 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
               onChanged: notifier.setKeyword,
             ),
             const SizedBox(height: AppSpacing.md),
-            RecSegmented<RecordingKind?>(
+            RecSegmented<LibraryCategory>(
               segments: [
-                RecSegment(value: null, label: s.filterAll),
-                for (final k in RecordingKind.values)
+                for (final c in LibraryCategory.values)
                   RecSegment(
-                    value: k,
-                    label: k.label(s),
-                    icon: k.icon,
-                    tone: k.tone,
+                    value: c,
+                    label: switch (c) {
+                      LibraryCategory.all => s.filterAll,
+                      LibraryCategory.disputed => s.filterDisputedAll,
+                      LibraryCategory.shipment => s.kindShipment,
+                      LibraryCategory.returnInspection => s.kindReturn,
+                    },
+                    tone: c == LibraryCategory.disputed
+                        ? RecTone.danger
+                        : (c.kind?.tone ?? RecTone.brand),
                   ),
               ],
-              value: filter.kind,
-              onChanged: notifier.setKind,
-            ),
-            const SizedBox(height: AppSpacing.sm),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: FilterChip(
-                label: Text(s.onlyDisputed),
-                selected: filter.onlyDisputed,
-                onSelected: notifier.setOnlyDisputed,
-              ),
+              value: _category,
+              onChanged: _selectCategory,
             ),
             const SizedBox(height: AppSpacing.sm),
             Expanded(child: _LibraryResults(isFiltered: !filter.isEmpty)),
