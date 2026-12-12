@@ -46,16 +46,13 @@ final class AppStrings {
   String get noResultMessage => '请检查单号，或换个筛选条件';
 
   // 录制
-  String get recordReady => '等待扫码';
+  String get recordReady => '等待面单';
   String get recordRecording => '录制中';
-  String get recordIdleHint => '把快递面单条码对准镜头，识别后自动开始录制';
-  String get recordAutoStartHint => '进入即开录，全程无需操作';
-  String get recordAwaitingCode => '正在录制，把面单对准镜头识别单号';
-  String get recordAutoSplitHint => '扫描下一单会自动结束当前录像并开始新的一段';
+  String get recordIdleHint => '把快递面单条码对准镜头，识别到单号后自动开始录制';
+  String get recordWaitingHint => '面单贴近日镜头，识别到单号即自动开录';
+  String get recordAutoSplitHint => '换下一个包裹时，扫到新面单会自动结束上一单并开始录新的一单';
   String get recordModeLocked => '录制中不能切换模式';
   String get recordStop => '结束录制';
-  String get recordStart => '开始录制';
-  String get recordRestart => '再录一单';
   String get recordSimulateScan => '模拟扫码';
   String get recordManualInput => '手动输入单号';
   String get recordInjectLabel => '注入测试面单';
@@ -64,11 +61,15 @@ final class AppStrings {
   String get recordNoCamera => '相机预览';
   String get recordCameraStarting => '正在启动相机';
   String recordSaved(String no) => '已保存 $no';
-  String get recordSavedNoCode => '已保存一段未识别单号的录像';
-  String recordBound(String no) => '已识别 $no，继续录制';
   String recordAutoStopped(String no) => '长时间无操作，已自动结束并保存 $no';
   String recordInvalidCode(String raw) => '无法识别的单号：$raw';
   String recordFailed(String no) => '录制失败：$no';
+
+  // 录制中切换页面
+  String get leaveRecordingTitle => '还在录制';
+  String get leaveRecordingMessage => '当前包裹还在录制，离开这一页会中断这次录制。要怎么处理？';
+  String get leaveStopRecording => '停止录制并离开';
+  String get leaveKeepRecording => '保持录制并离开';
 
   // 设置
   String get defaultOperatorName => '打包员A';

@@ -51,39 +51,37 @@ RecordSessionState _state(ProviderContainer c) =>
     c.read(recordControllerProvider);
 
 void main() {
-  test('进页面自动开录，不等扫码', () {
+  test('进页面不录，停在等待面单', () {
     _run((async, c, r) {
-      expect(_state(c).isRecording, isTrue, reason: '一进页面就应该在录');
-      expect(_state(c).phase, RecordPhase.awaitingCode);
+      expect(_state(c).isRecording, isFalse, reason: '没识别到单号不应该开录');
+      expect(_state(c).phase, RecordPhase.waitingForCode);
       expect(_state(c).trackingNo, isNull);
     });
   });
 
-  test('识别到单号后补进水印，不切段', () {
+  test('识别到单号才开始录，单号归到这一段', () {
     _run((async, c, r) {
       _scan(async, c, _no);
       expect(_state(c).isRecording, isTrue);
       expect(_state(c).phase, RecordPhase.capturing);
       expect(_state(c).trackingNo, _no);
-      expect(_state(c).saved, isEmpty, reason: '补单号不应该结束当前这段');
       expect(
         r.watermarkLines.any((l) => l.contains(_no)),
         isTrue,
         reason: '单号要写进正在录制的水印',
       );
-      expect(_state(c).notice?.type, RecordNoticeType.bound);
     });
   });
 
-  test('换一张面单自动切段：结束当前并开新的一段', () {
+  test('换一张面单自动切段：上一段保存到原单号，新段归新单号', () {
     _run((async, c, r) {
       _scan(async, c, _no);
       async.elapse(const Duration(seconds: 10));
       _scan(async, c, _no2);
       expect(_state(c).saved, hasLength(1));
-      expect(_state(c).saved.single.trackingNo, _no);
+      expect(_state(c).saved.single.trackingNo, _no, reason: '上一段必须归到原单号');
       expect(_state(c).isRecording, isTrue);
-      expect(_state(c).trackingNo, _no2);
+      expect(_state(c).trackingNo, _no2, reason: '新的一段归新单号');
     });
   });
 
@@ -97,7 +95,7 @@ void main() {
     });
   });
 
-  test('无操作超时后自动结束并保存', () {
+  test('无操作超时后自动结束并保存，回到等待面单', () {
     _run((async, c, r) {
       _scan(async, c, _no);
       expect(_state(c).isRecording, isTrue);
@@ -108,6 +106,8 @@ void main() {
       expect(_state(c).isRecording, isFalse);
       expect(_state(c).saved.single.trackingNo, _no);
       expect(_state(c).notice?.type, RecordNoticeType.autoStopped);
+      expect(_state(c).phase, RecordPhase.waitingForCode);
+      expect(_state(c).trackingNo, isNull);
     });
   });
 

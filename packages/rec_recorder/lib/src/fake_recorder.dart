@@ -52,10 +52,11 @@ class FakeRecorder implements Recorder {
       kind: request.kind,
       startedAt: _clock(),
     ));
+    watermarkLines = request.watermarkLines;
     return const Ok(null);
   }
 
-  /// 当前水印行，供测试断言“识别到单号后水印被补上”。
+  /// 当前水印行。开录时写入，之后可由 updateWatermark 替换。
   List<String> watermarkLines = const [];
 
   @override

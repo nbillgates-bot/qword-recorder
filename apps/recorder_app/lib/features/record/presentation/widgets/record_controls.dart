@@ -51,19 +51,13 @@ class RecordControls extends ConsumerWidget {
             size: RecButtonSize.large,
             expand: true,
             onPressed: ctrl.stop,
-          )
-        else if (st.phase == RecordPhase.stopped)
-          RecButton(
-            label: s.recordRestart,
-            icon: Icons.fiber_manual_record_rounded,
-            size: RecButtonSize.large,
-            expand: true,
-            onPressed: ctrl.restart,
           ),
-        if (st.isRecording) ...[
+        if (st.isRecording || st.isWaitingForCode) ...[
           const SizedBox(height: AppSpacing.md),
           Text(
-            '${s.recordAutoSplitHint}。${s.recordModeLocked}',
+            st.isRecording
+                ? '${s.recordAutoSplitHint}。${s.recordModeLocked}'
+                : s.recordWaitingHint,
             style: AppTextStyles.caption.copyWith(color: c.textSecondary),
           ),
         ],
@@ -165,10 +159,15 @@ class _StatusBlock extends StatelessWidget {
         c.textSecondary,
         s.recordCameraStarting,
       ),
-      RecordPhase.awaitingCode => (
+      RecordPhase.waitingForCode => (
         Icons.center_focus_strong_rounded,
         c.warning,
-        s.recordAwaitingCode,
+        s.recordReady,
+      ),
+      RecordPhase.stopped => (
+        Icons.check_circle_outline_rounded,
+        c.success,
+        s.recordReady,
       ),
       RecordPhase.capturing => (
         Icons.fiber_manual_record_rounded,
@@ -176,11 +175,6 @@ class _StatusBlock extends StatelessWidget {
         state.trackingNo == null || state.trackingNo!.isEmpty
             ? s.recordRecording
             : '${s.recordRecording}  ${state.trackingNo}',
-      ),
-      RecordPhase.stopped => (
-        Icons.check_circle_outline_rounded,
-        c.success,
-        s.recordReady,
       ),
       RecordPhase.failed => (
         Icons.error_outline_rounded,

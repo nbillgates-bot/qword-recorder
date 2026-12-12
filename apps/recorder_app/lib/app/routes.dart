@@ -19,3 +19,11 @@ abstract final class AppRoutes {
   /// 证据库并直接聚焦扫码输入，供首页“扫码查找”使用。
   static const libraryScan = '$library?scan=1';
 }
+
+/// 底部/侧边导航的序号，必须与 router.dart 里 branches 的顺序一致。
+abstract final class AppTabs {
+  static const home = 0;
+  static const record = 1;
+  static const library = 2;
+  static const settings = 3;
+}

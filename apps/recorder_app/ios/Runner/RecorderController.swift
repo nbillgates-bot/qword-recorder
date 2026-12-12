@@ -53,6 +53,9 @@ final class RecorderController: NSObject {
   /// 之前用 .zero 会让视频时间轴整体前移，播放器里前面一大段是空白。
   private var recordingStartTime: CMTime?
 
+  /// 首帧的真实尺寸。writer 按它创建，之后每帧都必须同尺寸。
+  private var firstFrameSize: CGSize?
+
   private let timeFormatter: DateFormatter = {
     let f = DateFormatter()
     f.dateFormat = "yyyy-MM-dd HH:mm:ss"
@@ -155,9 +158,7 @@ final class RecorderController: NSObject {
       self.session.beginConfiguration()
       self.session.sessionPreset = .hd1280x720
 
-      guard let device = AVCaptureDevice.default(
-        .builtInWideAngleCamera, for: .video, position: .back
-      ) ?? AVCaptureDevice.default(for: .video),
+      guard let device = RecorderController.pickDevice(),
         let input = try? AVCaptureDeviceInput(device: device),
         self.session.canAddInput(input)
       else {
@@ -180,11 +181,64 @@ final class RecorderController: NSObject {
       self.session.commitConfiguration()
       self.session.startRunning()
 
+      // 旋转必须在会话跑起来、连接建立之后设置，否则拿不到 connection。
+      self.updateVideoRotation()
+
       DispatchQueue.main.async {
         self.registerTextureIfNeeded()
         completion()
       }
     }
+  }
+
+  /// 选相机设备。
+  ///
+  /// 面单要贴得很近拍条码，两件事决定成败：
+  /// 1. 支持微距：iPhone 13 Pro 起的自动微距/超广角才拍得清近处的小条码，
+  ///    普通广角镜头在近处根本合不了焦，识别率会低得离谱。
+  /// 2. 连续自动对焦：面单会一直动，单次对焦锁定后就再也不管了。
+  /// 优先选能自动切镜头的虚拟设备，它会在广角和超广角之间自己选。
+  private static func pickDevice() -> AVCaptureDevice? {
+    let candidates: [AVCaptureDevice.DeviceType] = [
+      .builtInTripleCamera,   // 广角 + 超广角 + 长焦，自动切镜头，近处最好
+      .builtInDualWideCamera, // 广角 + 超广角，有自动微距
+      .builtInDualCamera,
+      .builtInWideAngleCamera,
+    ]
+    let discovery = AVCaptureDevice.DiscoverySession(
+      deviceTypes: candidates,
+      mediaType: .video,
+      position: .back
+    )
+    // DiscoverySession 返回顺序不保证按我们想要的优先级，这里自己挑。
+    for type in candidates {
+      if let d = discovery.devices.first(where: { $0.deviceType == type }) { return d }
+    }
+    return AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
+      ?? AVCaptureDevice.default(for: .video)
+  }
+
+  /// 把预览和录制的画面转正。
+  ///
+  /// 相机传感器按横屏方向出图，不设置旋转的话，竖着拿手机拍到的画面会被横过来，
+  /// 预览纹理和写进视频的帧都会是躺倒的。App 锁竖屏，所以固定用 90 度。
+  private func updateVideoRotation() {
+    guard let connection = videoOutput.connection(with: .video) else { return }
+    #if compiler(>=5.9)
+      // iOS 17 起 videoOrientation 废弃，改用角度。旧 SDK 没有这套 API，
+      // 用编译器版本兜住，保证本机 Xcode 14 也能编过。
+      if #available(iOS 17.0, *) {
+        if connection.isVideoRotationAngleSupported(90) {
+          connection.videoRotationAngle = 90
+        }
+      } else if connection.isVideoOrientationSupported {
+        connection.videoOrientation = .portrait
+      }
+    #else
+      if connection.isVideoOrientationSupported {
+        connection.videoOrientation = .portrait
+      }
+    #endif
   }
 
   /// 纹理只注册一次。重复注册会让 Dart 侧拿到新旧两个 ID，画面闪一下又变黑。
@@ -212,6 +266,10 @@ final class RecorderController: NSObject {
       if device.isFocusModeSupported(.continuousAutoFocus) {
         device.focusMode = .continuousAutoFocus
       }
+      // 近距拍摄：允许镜头走到最近对焦距离，面单贴镜头时才拍得清条码。
+      if device.isAutoFocusRangeRestrictionSupported {
+        device.autoFocusRangeRestriction = .near
+      }
       if device.isExposureModeSupported(.continuousAutoExposure) {
         device.exposureMode = .continuousAutoExposure
       }
@@ -219,6 +277,23 @@ final class RecorderController: NSObject {
     } catch {
       NSLog("configureFocus failed: \(error)")
     }
+    enableMacroIfAvailable(device)
+  }
+
+  /// 打开自动微距。不打开时，手机贴到面单 10cm 以内会一直对不上焦。
+  private func enableMacroIfAvailable(_ device: AVCaptureDevice) {
+    #if compiler(>=5.9)
+      guard #available(iOS 15.0, *) else { return }
+      do {
+        try device.lockForConfiguration()
+        if device.isMacroControlSupported {
+          device.isMacroControlEnabled = true
+        }
+        device.unlockForConfiguration()
+      } catch {
+        NSLog("enableMacro failed: \(error)")
+      }
+    #endif
   }
 
   private func setZoom(_ zoom: CGFloat) {
@@ -244,6 +319,9 @@ final class RecorderController: NSObject {
 
   // MARK: - Recording
 
+  /// 只登记“要开始录制”，真正的 writer 在第一帧到达时才创建。
+  /// 旋转生效后帧是竖屏的（720×1280），创建前不知道尺寸，
+  /// 提前按横屏写死会把画面压扁，所以必须等首帧。
   private func startRecording(trackingNo: String, lines: [String], result: @escaping FlutterResult) {
     guard !isRecording else {
       result(FlutterError(code: "state", message: "already recording", details: nil))
@@ -257,19 +335,31 @@ final class RecorderController: NSObject {
     )
     let url = dir.appendingPathComponent("\(safe)_\(Int(Date().timeIntervalSince1970)).mp4")
 
-    guard let writer = try? AVAssetWriter(outputURL: url, fileType: .mp4) else {
-      result(FlutterError(code: "io", message: "cannot create writer", details: nil))
-      return
-    }
-    let width = 1280
-    let height = 720
+    outputURL = url
+    watermarkLines = lines
+    recordingStartTime = nil
+    assetWriter = nil
+    videoInput = nil
+    pixelBufferAdaptor = nil
+    isRecording = true
+    result(nil)
+    eventSink?(["type": "state", "status": "recording"])
+  }
+
+  /// 首帧到达时按它的真实尺寸建 writer。尺寸一路到底保持不变。
+  private func makeWriter(for pixelBuffer: CVPixelBuffer) -> Bool {
+    guard let url = outputURL else { return false }
+    let width = CVPixelBufferGetWidth(pixelBuffer)
+    let height = CVPixelBufferGetHeight(pixelBuffer)
+    guard let writer = try? AVAssetWriter(outputURL: url, fileType: .mp4) else { return false }
     let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
       AVVideoCodecKey: AVVideoCodecType.h264,
       AVVideoWidthKey: width,
       AVVideoHeightKey: height,
     ])
     input.expectsMediaDataInRealTime = true
-    if writer.canAdd(input) { writer.add(input) }
+    guard writer.canAdd(input) else { return false }
+    writer.add(input)
     pixelBufferAdaptor = AVAssetWriterInputPixelBufferAdaptor(
       assetWriterInput: input,
       sourcePixelBufferAttributes: [
@@ -278,20 +368,11 @@ final class RecorderController: NSObject {
         kCVPixelBufferHeightKey as String: height,
       ]
     )
-    guard writer.startWriting() else {
-      result(FlutterError(code: "io", message: "writer start failed", details: nil))
-      return
-    }
-    // 会话起点在收到第一帧时才确定（captureOutput 里），这里先置空。
-    recordingStartTime = nil
-
+    guard writer.startWriting() else { return false }
     assetWriter = writer
     videoInput = input
-    outputURL = url
-    watermarkLines = lines
-    isRecording = true
-    result(nil)
-    eventSink?(["type": "state", "status": "recording"])
+    firstFrameSize = CGSize(width: width, height: height)
+    return true
   }
 
   private func stopRecording(result: @escaping FlutterResult) {
@@ -373,7 +454,9 @@ final class RecorderController: NSObject {
 
   private func detectBarcode(in pixelBuffer: CVPixelBuffer) {
     let request = makeBarcodeRequest()
-    let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .right, options: [:])
+    // 旋转已经在 AVCaptureConnection 上设好了，缓冲区出来就是竖向的，
+    // 这里按正常方向解析，再传 .right 会把画面转错、条码也就识别不到。
+    let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up, options: [:])
     try? handler.perform([request])
     handle(result: request.results?.first)
   }
@@ -434,13 +517,17 @@ final class RecorderController: NSObject {
       let cy = 1 - boundingBox.midY
       do {
         try device.lockForConfiguration()
+        // 只把对焦点挪到条码上，对焦模式保持 continuousAutoFocus。
+        // 之前这里写 .autoFocus，对焦一次就锁死，下一张面单移过来就不管了。
         if device.isFocusPointOfInterestSupported {
           device.focusPointOfInterest = CGPoint(x: cx, y: cy)
-          device.focusMode = .autoFocus
+          if device.isFocusModeSupported(.continuousAutoFocus) {
+            device.focusMode = .continuousAutoFocus
+          }
         }
         if device.isExposurePointOfInterestSupported {
           device.exposurePointOfInterest = CGPoint(x: cx, y: cy)
-          device.exposureMode = .autoExpose
+          device.exposureMode = .continuousAutoExposure
         }
         let target = RecordingMath.autoZoomTarget(
           barcodeWidth: boundingBox.width,
@@ -499,16 +586,22 @@ extension RecorderController: AVCaptureVideoDataOutputSampleBufferDelegate {
     // 录制中送带水印的那一帧，让屏幕和录下来的画面完全一致。
     var frameForPreview = pixelBuffer
 
-    if isRecording, let adaptor = pixelBufferAdaptor, let writer = assetWriter,
-       let input = videoInput, writer.status == .writing {
-      let time = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-      if recordingStartTime == nil {
-        recordingStartTime = time
-        writer.startSession(atSourceTime: time)
+    if isRecording {
+      // 第一帧到了才知道画面实际尺寸（竖屏旋转后是 720×1280），这时才建 writer。
+      if assetWriter == nil {
+        _ = makeWriter(for: pixelBuffer)
       }
-      if input.isReadyForMoreMediaData, let overlaid = overlay(pixelBuffer: pixelBuffer) {
-        adaptor.append(overlaid, withPresentationTime: time)
-        frameForPreview = overlaid
+      if let adaptor = pixelBufferAdaptor, let writer = assetWriter,
+         let input = videoInput, writer.status == .writing {
+        let time = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        if recordingStartTime == nil {
+          recordingStartTime = time
+          writer.startSession(atSourceTime: time)
+        }
+        if input.isReadyForMoreMediaData, let overlaid = overlay(pixelBuffer: pixelBuffer) {
+          adaptor.append(overlaid, withPresentationTime: time)
+          frameForPreview = overlaid
+        }
       }
     }
 
