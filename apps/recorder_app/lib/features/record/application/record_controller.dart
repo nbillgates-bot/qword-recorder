@@ -135,6 +135,10 @@ class RecordController extends Notifier<RecordSessionState> {
 
   void stop() => _enqueue(_finishCurrent);
 
+  /// 来电 / 切后台时的静默结束：保存当前这一段，但不弹提示。
+  /// 用户这时候看不到屏幕，弹提示没有意义，反而会在回来时堆一堆。
+  void stopSilently() => _enqueue(() => _finishCurrent(silent: true));
+
   /// 启动相机。就绪后进入等待面单状态，不开录。
   Future<void> _prepareCamera() async {
     final preview = await _recorder.startPreview();

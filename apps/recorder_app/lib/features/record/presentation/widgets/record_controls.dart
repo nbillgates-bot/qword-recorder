@@ -6,10 +6,10 @@ import '../../../../app/providers.dart';
 import '../../../../l10n/strings_ext.dart';
 import '../../application/record_controller.dart';
 
-/// 录制页的操作区。刻意保持极简：状态 + 结束 + 单号输入。
+/// 录制页的操作区。刻意保持极简：状态 + 结束 + 两个图标按钮。
 ///
-/// 模式（发货/退货）在首页点进这一页时就定了，这里不再给切换入口；
-/// 本次录了什么去证据库看，不在录制页堆列表——录制时用户只需要确认“在录”。
+/// 手电筒和手动输入都收成图标按钮，不占常驻空间——录制时画面越大越好。
+/// 模式（发货/退货）在首页点进这一页时就定了，这里不再给切换入口。
 class RecordControls extends ConsumerStatefulWidget {
   const RecordControls({super.key});
 
@@ -18,31 +18,24 @@ class RecordControls extends ConsumerStatefulWidget {
 }
 
 class _RecordControlsState extends ConsumerState<RecordControls> {
-  final _controller = TextEditingController();
-  final _focusNode = FocusNode();
-
   /// 手电筒状态只影响这一个按钮的图标，放页面局部即可。
   bool _torchOn = false;
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    _focusNode.dispose();
-    super.dispose();
-  }
 
   Future<void> _toggleTorch() async {
     final on = await ref.read(recorderProvider).toggleTorch();
     if (mounted) setState(() => _torchOn = on);
   }
 
-  /// 单号输入完（回车或点确认）立即开录。这是没有面单或识别失败时的唯一兜底，
-  /// 所以必须一步到位：输入 → 开录，中间不再点别的按钮。
-  void _submit() {
-    final raw = _controller.text.trim();
-    if (raw.isEmpty) return;
-    _controller.clear();
-    _focusNode.unfocus();
+  /// 弹出单号输入。用底部弹窗而不是常驻输入框：
+  /// 录制时这个框基本用不上，一直显示反而挤占画面。
+  /// 弹窗里既能键盘输入，也能用扫码枪（HID 键盘会把内容敲进去，回车即提交）。
+  Future<void> _openManualInput() async {
+    final raw = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetContext) => const _ManualInputSheet(),
+    );
+    if (raw == null || raw.trim().isEmpty) return;
     ref.read(recordControllerProvider.notifier).submitManual(raw);
   }
 
@@ -59,11 +52,23 @@ class _RecordControlsState extends ConsumerState<RecordControls> {
         Row(
           children: [
             Expanded(child: _StatusRow(state: st)),
-            _TorchButton(isOn: _torchOn, onToggle: _toggleTorch),
+            _IconAction(
+              icon: _torchOn
+                  ? Icons.flashlight_on_rounded
+                  : Icons.flashlight_off_rounded,
+              tooltip: s.recordTorch,
+              isActive: _torchOn,
+              onTap: _toggleTorch,
+            ),
+            _IconAction(
+              icon: Icons.keyboard_outlined,
+              tooltip: s.recordManualInput,
+              onTap: _openManualInput,
+            ),
           ],
         ),
-        const SizedBox(height: AppSpacing.md),
-        if (st.isRecording)
+        if (st.isRecording) ...[
+          const SizedBox(height: AppSpacing.md),
           RecButton(
             label: s.recordStop,
             icon: Icons.stop_rounded,
@@ -72,55 +77,118 @@ class _RecordControlsState extends ConsumerState<RecordControls> {
             expand: true,
             onPressed: ctrl.stop,
           ),
-        const SizedBox(height: AppSpacing.md),
-        // 单号输入：既能键盘输入，也能用扫码枪（HID 键盘会把内容敲进这个框，
-        // 回车即触发开录）。镜头自动识别到面单的情况不经过这里。
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _controller,
-                focusNode: _focusNode,
-                textInputAction: TextInputAction.done,
-                onSubmitted: (_) => _submit(),
-                style: AppTextStyles.mono.copyWith(color: c.textPrimary),
-                decoration: InputDecoration(
-                  hintText: s.recordManualInputHint,
-                  prefixIcon: Icon(
-                    Icons.keyboard_outlined,
-                    size: AppIconSizes.md,
-                    color: c.textMuted,
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: AppSpacing.sm),
-            RecButton(label: s.confirm, onPressed: _submit),
-          ],
-        ),
+        ],
+        // 录制中显示防打扰说明，让用户知道锁屏、来电都有处理。
+        if (st.isRecording) ...[
+          const SizedBox(height: AppSpacing.sm),
+          Text(
+            s.recordKeepAwakeHint,
+            style: AppTextStyles.caption.copyWith(color: c.textMuted),
+          ),
+        ],
       ],
     );
   }
 }
 
-/// 手电筒开关。暗光下没有它，面单上的条码基本识别不出来。
-class _TorchButton extends StatelessWidget {
-  const _TorchButton({required this.isOn, required this.onToggle});
+/// 单号输入弹窗。打开即聚焦，输入完回车直接开录。
+class _ManualInputSheet extends StatefulWidget {
+  const _ManualInputSheet();
 
-  final bool isOn;
-  final VoidCallback onToggle;
+  @override
+  State<_ManualInputSheet> createState() => _ManualInputSheetState();
+}
+
+class _ManualInputSheetState extends State<_ManualInputSheet> {
+  final _controller = TextEditingController();
+  final _focusNode = FocusNode();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  void _confirm() {
+    final raw = _controller.text.trim();
+    if (raw.isEmpty) return;
+    Navigator.of(context).pop(raw);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.s;
+    final c = context.colors;
+    return Padding(
+      // 键盘弹起时把内容顶上去，输入框不被挡住。
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.viewInsetsOf(context).bottom,
+      ),
+      child: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpacing.lg),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                s.recordManualInput,
+                style: AppTextStyles.subtitle.copyWith(color: c.textPrimary),
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              Text(
+                s.recordManualInputHint,
+                style: AppTextStyles.caption.copyWith(color: c.textSecondary),
+              ),
+              const SizedBox(height: AppSpacing.md),
+              TextField(
+                controller: _controller,
+                focusNode: _focusNode,
+                autofocus: true,
+                textInputAction: TextInputAction.done,
+                onSubmitted: (_) => _confirm(),
+                style: AppTextStyles.mono.copyWith(color: c.textPrimary),
+                decoration: InputDecoration(hintText: s.recordManualInputHint),
+              ),
+              const SizedBox(height: AppSpacing.lg),
+              RecButton(
+                label: s.recordStartNow,
+                icon: Icons.fiber_manual_record_rounded,
+                size: RecButtonSize.large,
+                expand: true,
+                onPressed: _confirm,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 状态行右侧的小图标按钮，统一外观。
+class _IconAction extends StatelessWidget {
+  const _IconAction({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+    this.isActive = false,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+  final bool isActive;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     return Tooltip(
-      message: context.s.recordTorch,
+      message: tooltip,
       child: IconButton(
-        onPressed: onToggle,
-        icon: Icon(
-          isOn ? Icons.flashlight_on_rounded : Icons.flashlight_off_rounded,
-          color: isOn ? c.brand : c.textSecondary,
-        ),
+        onPressed: onTap,
+        icon: Icon(icon, color: isActive ? c.brand : c.textSecondary),
       ),
     );
   }

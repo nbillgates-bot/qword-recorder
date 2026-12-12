@@ -12,6 +12,11 @@ enum RecordingMath {
   /// 否则放大一档就超过阈值、立刻又缩回，画面每秒来回跳好几次。
   static let autoZoomReleaseWidth: CGFloat = 0.42
 
+  /// 条码检测到了但读不出内容时的目标宽度。
+  /// 检测框只说明“这里有条形码”，不代表解码器读得出来；
+  /// 实测条码要占画面接近一半才稳定解码，所以这一档要求更高。
+  static let decodableZoomWidth: CGFloat = 0.60
+
   /// 自动变焦上限，避免数码变焦把画面放大成马赛克。
   static let maxAutoZoom: CGFloat = 3.0
 
@@ -41,10 +46,22 @@ enum RecordingMath {
     currentZoom: CGFloat,
     deviceMaxZoom: CGFloat,
     autoEnabled: Bool,
-    manualZoom: CGFloat?
+    manualZoom: CGFloat?,
+    requireDecodableSize: Bool = false
   ) -> CGFloat {
     guard autoEnabled, manualZoom == nil else { return currentZoom }
     let cap = min(deviceMaxZoom, maxAutoZoom)
+
+    // 检测到条码但读不出内容：一路放大到条码足够大为止。
+    // 这是解决“必须把手机贴到面单上才认得出来”的关键。
+    if requireDecodableSize {
+      if barcodeWidth < decodableZoomWidth {
+        // 步进放大比普通模式更激进：一帧走 1.35 倍，几帧内就能放大到可读。
+        return min(cap, currentZoom * 1.35)
+      }
+      return currentZoom
+    }
+
     if barcodeWidth < autoZoomBarcodeWidth {
       return min(cap, currentZoom * autoZoomStep)
     }

@@ -65,6 +65,9 @@ final class RecorderController: NSObject {
   /// 手电筒当前状态，供 Dart 侧查询。
   private var torchOn = false
 
+  /// 最近一次检测到的条码框（不论是否读出内容）。
+  private var lastBarcodeBox: CGRect?
+
   /// 自上次主动对焦以来过了多少帧。每隔一段时间重新对一次画面中心。
   private var framesSinceFocus = 0
 
@@ -590,11 +593,28 @@ final class RecorderController: NSObject {
   }
 
   private func handle(result observation: VNBarcodeObservation?) {
-    guard let observation, let payload = observation.payloadStringValue else {
-      // 这一帧没有面单：交给空闲回落逻辑决定要不要缩回广角。
+    guard let observation else {
+      // 这一帧没检测到条码：交给空闲回落逻辑决定要不要缩回广角。
       return
     }
-    let code = payload.trimmingCharacters(in: .whitespacesAndNewlines)
+
+    // 关键：Vision 可能“看到了条码但读不出内容”（条码太小、模糊）。
+    // 这种情况 payload 为空，但 boundingBox 是有效的。
+    // 必须先用这个位置去放大并对焦——否则条码一直太小 → 一直读不出来
+    // → 一直不去放大，只能把手机贴到面单跟前。
+    // 这就是之前“必须靠很近才能识别”的根本原因。
+    let hasPayload = (observation.payloadStringValue?.isEmpty == false)
+    trackBarcodeBox(observation.boundingBox)
+
+    guard hasPayload else {
+      // 只放大、不出结果。下一帧条码变大了就能读出来。
+      // 读不出内容时把目标宽度放得更大：22% 往往还不足以解码，
+      // 这里要求条码至少占到画面的 45% 才停手。
+      focusAndZoom(on: observation.boundingBox, zoomUntilDecodable: true)
+      return
+    }
+
+    let code = observation.payloadStringValue!.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !code.isEmpty else { return }
     let now = Date()
     lastBarcodeAt = now
@@ -623,9 +643,19 @@ final class RecorderController: NSObject {
     }
   }
 
+  /// 记录这一帧检测到的条码位置。用于空闲回落判断“画面里还有没有面单”，
+  /// 与是否读得出内容无关。
+  private func trackBarcodeBox(_ box: CGRect) {
+    lastBarcodeAt = Date()
+    lastBarcodeBox = box
+  }
+
   /// 把对焦点移到条码中心；条码过小时按步进自动放大。判定规则见 RecordingMath。
   /// 放大是为了让人和录下来的画面都看清面单细节（收件信息、重量、条码）。
-  private func focusAndZoom(on boundingBox: CGRect) {
+  ///
+  /// zoomUntilDecodable=true 表示这一帧检测到了条码但读不出内容，
+  /// 此时放宽放大条件：要一直放大到条码占满画面较大比例为止。
+  private func focusAndZoom(on boundingBox: CGRect, zoomUntilDecodable: Bool = false) {
     sessionQueue.async { [weak self] in
       guard let self, let device = self.videoDevice else { return }
       let cx = boundingBox.midX
@@ -649,7 +679,8 @@ final class RecorderController: NSObject {
           currentZoom: device.videoZoomFactor,
           deviceMaxZoom: device.maxAvailableVideoZoomFactor,
           autoEnabled: self.autoZoomEnabled,
-          manualZoom: self.manualZoom
+          manualZoom: self.manualZoom,
+          requireDecodableSize: zoomUntilDecodable
         )
         if abs(target - device.videoZoomFactor) > 0.01 {
           device.videoZoomFactor = target

@@ -95,6 +95,7 @@
 | `RecordingTile` | shared/recording_tile.dart | 录像列表行（首页、证据库、录制页共用）；默认点开 `RecordingDetailPage` |
 | `RecordingDetailPage` | features/library/presentation/recording_detail_page.dart | 录像播放页：进页自动播放、底部四操作（存相册/纠纷/删除/分享）、同单号多段切换 |
 | `Speaker` / `TtsSpeaker` / `SilentSpeaker` | shared/speaker.dart | 语音播报；识别到单号报尾号、重复单号提示。测试用静音实现 |
+| `RecordingGuard` | app/recording_guard.dart | 录制防打扰：保持亮屏；来电/切后台时静默结束并保存当前段 |
 | `AsyncValueView` | shared/async_value_view.dart | 加载/失败/数据三态 |
 | `ResultUnwrap.unwrapOrThrow` | shared/result_x.dart | Result → FutureProvider |
 | `RecordingSettings` / `recordingSettingsProvider` | shared/recording_settings.dart | 清晰度、无操作自动结束 |
