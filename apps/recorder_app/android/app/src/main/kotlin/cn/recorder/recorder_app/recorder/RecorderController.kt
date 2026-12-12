@@ -77,6 +77,12 @@ class RecorderController(
         /** 条码在画面中的宽度低于该比例时，自动放大。 */
         private const val AUTO_ZOOM_BARCODE_WIDTH = 0.22f
 
+        /** 条码大到该比例才缩回广角。与放大阈值之间留迟滞，避免画面来回抖动。 */
+        private const val AUTO_ZOOM_RELEASE_WIDTH = 0.42f
+
+        /** 多久没识别到面单就缩回 1x，换下一件货时不会卡在放大状态。 */
+        private const val ZOOM_IDLE_RESET_MS = 2500L
+
         /** 自动变焦上限，避免数码变焦把画面放大成马赛克。 */
         private const val MAX_AUTO_ZOOM = 3.0f
 
@@ -115,6 +121,9 @@ class RecorderController(
     private var debugOverlayEnabled = false
     private var lastCode: String? = null
     private var lastCodeAt = 0L
+
+    /** 最近一次识别到任何面单（含冷却期内的重复帧），空闲回落用它判断。 */
+    private var lastBarcodeAt = 0L
     private var lastManualZoom: Float? = null
 
     fun attach() {
@@ -146,6 +155,11 @@ class RecorderController(
             "startPreview" -> startPreview(result)
             "startRecording" -> startRecording(call, result)
             "stopRecording" -> stopRecording(result)
+            "setWatermark" -> {
+                // 先开录、后识别出单号：画面继续录，只换烧进去的文字。
+                watermarkLines = call.argument<List<String>>("watermarkLines") ?: emptyList()
+                result.success(null)
+            }
             "setZoom" -> {
                 val zoom = (call.argument<Double>("zoom") ?: 1.0).toFloat()
                 lastManualZoom = zoom
@@ -318,6 +332,7 @@ class RecorderController(
 
     private fun analyze(image: ImageProxy) {
         try {
+            relaxZoomIfIdle()
             val data = yuvToGray(image) ?: return
             val read = barcodeReader.decodeGray(data, image.width, image.height) ?: return
             onBarcode(read.text, read.points, image.width, image.height)
@@ -392,6 +407,7 @@ class RecorderController(
         val code = raw.trim()
         if (code.isEmpty()) return
         val now = System.currentTimeMillis()
+        lastBarcodeAt = now
         if (code == lastCode && now - lastCodeAt < SAME_CODE_COOLDOWN_MS) {
             return
         }
@@ -433,14 +449,23 @@ class RecorderController(
         val cam = camera ?: return
         val width = box[2] - box[0]
         val maxZoom = min(cam.cameraInfo.zoomState.value?.maxZoomRatio ?: 1f, MAX_AUTO_ZOOM)
-        val target = if (width < AUTO_ZOOM_BARCODE_WIDTH) {
-            min(maxZoom, (installedZoom * 1.15f))
-        } else {
-            1f
+        val target = when {
+            width < AUTO_ZOOM_BARCODE_WIDTH -> min(maxZoom, installedZoom * 1.15f)
+            width >= AUTO_ZOOM_RELEASE_WIDTH -> 1f
+            // 迟滞区间内保持不动。
+            else -> installedZoom
         }
         if (kotlin.math.abs(target - installedZoom) > 0.05f) {
             cam.cameraControl.setZoomRatio(target)
         }
+    }
+
+    /** 一段时间没识别到面单就缩回 1x，否则条码跑出画面后再也找不回来。 */
+    private fun relaxZoomIfIdle() {
+        if (!autoZoomEnabled || lastManualZoom != null) return
+        if (System.currentTimeMillis() - lastBarcodeAt < ZOOM_IDLE_RESET_MS) return
+        if (installedZoom <= 1.01f) return
+        camera?.cameraControl?.setZoomRatio(1f)
     }
 
     /** 把对焦点和测光点设到条码中心。归一化坐标直接映射到分析流尺寸。 */

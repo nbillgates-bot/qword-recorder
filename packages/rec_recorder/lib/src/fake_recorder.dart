@@ -55,6 +55,15 @@ class FakeRecorder implements Recorder {
     return const Ok(null);
   }
 
+  /// 当前水印行，供测试断言“识别到单号后水印被补上”。
+  List<String> watermarkLines = const [];
+
+  @override
+  Future<Result<void>> updateWatermark(List<String> lines) async {
+    watermarkLines = lines;
+    return const Ok(null);
+  }
+
   @override
   Future<Result<RecordingOutput>> stopRecording() async {
     final started = _current.startedAt;

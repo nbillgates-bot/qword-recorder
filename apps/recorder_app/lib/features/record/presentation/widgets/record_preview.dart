@@ -24,23 +24,34 @@ class _RecordPreviewState extends ConsumerState<RecordPreview> {
   @override
   void initState() {
     super.initState();
-    // 进页面即申请相机权限并启动预览；权限被拒时预览区显示占位。
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
+    // 相机由 RecordController 负责启动（它要等预览就绪才能开录），
+    // 这里只取纹理 ID。纹理注册完成的信号来得晚，所以轮询几次直到拿到为止。
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadTexture());
+  }
+
+  Future<void> _loadTexture() async {
+    for (var attempt = 0; attempt < 20; attempt++) {
       if (!mounted) return;
-      final granted = await requestCameraPermission();
+      final id = await ref
+          .read(previewTextureProvider.future)
+          .catchError((Object _) => null);
       if (!mounted) return;
-      if (granted) {
-        await ref.read(recorderProvider).startPreview();
+      if (id != null && id > 0) {
         ref.invalidate(previewTextureProvider);
+        return;
       }
-    });
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      if (!mounted) return;
+      ref.invalidate(previewTextureProvider);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final recorder =
-        ref.watch(recordControllerProvider.select((s) => s.recorder));
+    final recorder = ref.watch(
+      recordControllerProvider.select((s) => s.recorder),
+    );
     final texture = ref.watch(previewTextureProvider);
     return AspectRatio(
       aspectRatio: widget.aspectRatio,

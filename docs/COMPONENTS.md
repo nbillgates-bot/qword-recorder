@@ -41,7 +41,7 @@
 
 | 名称 | 路径 | 用途 |
 |---|---|---|
-| `Recorder` | src/recorder.dart | 录制接口：预览、开始/结束、扫码事件流 |
+| `Recorder` | src/recorder.dart | 录制接口：预览、开始/结束/换水印、扫码事件流 |
 | `RecorderState` / `RecordingRequest` / `RecordingOutput` / `ScanEvent` / `VideoQuality` | src/recorder.dart | 接口数据类型 |
 | `FakeRecorder` | src/fake_recorder.dart | 假实现，`simulateScan` 模拟扫码 |
 | `RecordingOutputMapper.toRecording` | src/recording_output_mapper.dart | 录制产出 → Recording（字段映射唯一出处） |
@@ -72,7 +72,7 @@
 | `RecSectionHeader` | 分组标题 | title, actionLabel, onAction |
 | `RecListTile` | 列表行 | title, leading, subtitle(Widget), trailing, onTap, isMonoTitle |
 | `RecEmptyState` / `RecErrorView` | 空状态 / 错误 | icon, title, message, action, tone |
-| `RecSearchField` | 搜索框（可带扫码） | hint, onChanged, onSubmitted, onScan |
+| `RecSearchField` | 搜索框（可带扫码） | hint, controller, focusNode, onChanged, onSubmitted, onScan |
 | `RecSegmented` / `RecSegment` | 分段切换 | segments, value, onChanged(null 即禁用) |
 | `RecProgressBar` | 进度条 | value, label, trailing, tone |
 | `showRecTextInputDialog` | 单行输入弹窗 | title, hint, initialValue, confirmLabel, cancelLabel |
@@ -96,8 +96,9 @@
 | `AsyncValueView` | shared/async_value_view.dart | 加载/失败/数据三态 |
 | `ResultUnwrap.unwrapOrThrow` | shared/result_x.dart | Result → FutureProvider |
 | `RecordingSettings` / `recordingSettingsProvider` | shared/recording_settings.dart | 清晰度、无操作自动结束 |
+| `RecordController` / `RecordSessionState` / `RecordPhase` | features/record/application/record_controller.dart | 全自动录制流程：进页面即开录 → 识别单号补水印 → 换单自动切段；`restart()` 再录一单 |
 | `context.s` / `AppStrings` | l10n/ | 文案（禁止页面硬编码文字） |
-| `AppRoutes` | app/routes.dart | 路由常量与 `recordWith(kind)` |
+| `AppRoutes` | app/routes.dart | 路由常量、`recordWith(kind)`、`libraryWith(keyword)`、`libraryScan` |
 
 ## recorder_app/app/providers.dart（依赖注入点）
 

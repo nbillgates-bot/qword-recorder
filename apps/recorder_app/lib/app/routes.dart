@@ -11,4 +11,11 @@ abstract final class AppRoutes {
 
   static RecordingKind? parseKind(String? name) =>
       name == null ? null : RecordingKind.values.asNameMap()[name];
+
+  /// 证据库并带上关键词，进入后直接显示该单号的录像。
+  static String libraryWith(String keyword) =>
+      '$library?q=${Uri.encodeQueryComponent(keyword)}';
+
+  /// 证据库并直接聚焦扫码输入，供首页“扫码查找”使用。
+  static const libraryScan = '$library?scan=1';
 }

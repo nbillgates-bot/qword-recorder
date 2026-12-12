@@ -33,7 +33,10 @@ final routerProvider = Provider<GoRouter>((ref) {
           StatefulShellBranch(routes: [
             GoRoute(
               path: AppRoutes.library,
-              builder: (context, state) => const LibraryPage(),
+              builder: (context, state) => LibraryPage(
+                initialKeyword: state.uri.queryParameters['q'],
+                autofocusSearch: state.uri.queryParameters['scan'] == '1',
+              ),
             ),
           ]),
           StatefulShellBranch(routes: [

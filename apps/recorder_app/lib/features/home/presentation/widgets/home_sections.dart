@@ -11,38 +11,152 @@ import '../../../../shared/recording_kind_ui.dart';
 import '../../../../shared/recording_tile.dart';
 import '../../application/home_providers.dart';
 
-/// 主操作：两个大按钮，发货是品牌色主按钮。
+/// 主操作：两块大按钮卡片。发货是品牌色主按钮，退货是深灰次按钮，
+/// 高度、图标、说明文字都放大到一眼就能点中的程度。
 class HomeStartButtons extends StatelessWidget {
   const HomeStartButtons({super.key});
 
   @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final isNarrow = constraints.maxWidth < 420;
+      final children = [
+        _StartAction(
+          kind: RecordingKind.shipment,
+          label: context.s.startShipment,
+          hint: context.s.startShipmentHint,
+          isPrimary: true,
+        ),
+        _StartAction(
+          kind: RecordingKind.returnInspection,
+          label: context.s.startReturn,
+          hint: context.s.startReturnHint,
+          isPrimary: false,
+        ),
+      ];
+      if (isNarrow) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            children[0],
+            const SizedBox(height: AppSpacing.md),
+            children[1],
+          ],
+        );
+      }
+      return IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(child: children[0]),
+            const SizedBox(width: AppSpacing.md),
+            Expanded(child: children[1]),
+          ],
+        ),
+      );
+    },
+  );
+}
+
+/// 一块主操作卡片。整块可点，不只是一个按钮，手机上更好按。
+class _StartAction extends StatelessWidget {
+  const _StartAction({
+    required this.kind,
+    required this.label,
+    required this.hint,
+    required this.isPrimary,
+  });
+
+  final RecordingKind kind;
+  final String label;
+  final String hint;
+  final bool isPrimary;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final bg = isPrimary ? c.brand : c.returnInspection;
+    final fg = isPrimary ? c.onBrand : c.onBrand;
+    return Semantics(
+      button: true,
+      label: label,
+      child: Material(
+        color: bg,
+        borderRadius: AppRadius.lgAll,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => context.go(AppRoutes.recordWith(kind)),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.lg,
+              vertical: AppSpacing.xl,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(kind.icon, size: 32, color: fg),
+                const SizedBox(height: AppSpacing.md),
+                Text(
+                  label,
+                  // 「开始发货打包录像」在窄屏上可能换行，允许两行但不截断。
+                  maxLines: 2,
+                  style: AppTextStyles.title.copyWith(
+                    color: fg,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                Text(
+                  hint,
+                  style: AppTextStyles.caption.copyWith(
+                    color: fg.withValues(alpha: 0.82),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 查证据：一个搜索框就够了。回车即搜，右侧扫码图标进入扫码查找。
+/// 不再额外放“查证据”“扫码查找”两个按钮——它们和回车、和扫码图标完全重复。
+class HomeQuickFind extends ConsumerStatefulWidget {
+  const HomeQuickFind({super.key});
+
+  @override
+  ConsumerState<HomeQuickFind> createState() => _HomeQuickFindState();
+}
+
+class _HomeQuickFindState extends ConsumerState<HomeQuickFind> {
+  final _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit(String raw) {
+    final key = normalizeTrackingNo(raw);
+    if (key.isEmpty) return;
+    _controller.clear();
+    FocusScope.of(context).unfocus();
+    context.go(AppRoutes.libraryWith(key));
+  }
+
+  @override
   Widget build(BuildContext context) {
     final s = context.s;
-    return Row(
-      children: [
-        Expanded(
-          child: RecButton(
-            label: s.startShipment,
-            icon: RecordingKind.shipment.icon,
-            size: RecButtonSize.large,
-            expand: true,
-            onPressed: () =>
-                context.go(AppRoutes.recordWith(RecordingKind.shipment)),
-          ),
-        ),
-        const SizedBox(width: AppSpacing.md),
-        Expanded(
-          child: RecButton(
-            label: s.startReturn,
-            icon: RecordingKind.returnInspection.icon,
-            variant: RecButtonVariant.secondary,
-            size: RecButtonSize.large,
-            expand: true,
-            onPressed: () =>
-                context.go(AppRoutes.recordWith(RecordingKind.returnInspection)),
-          ),
-        ),
-      ],
+    return RecSearchField(
+      hint: s.searchHint,
+      controller: _controller,
+      onSubmitted: _submit,
+      onScan: () => context.go(AppRoutes.libraryScan),
+      scanTooltip: s.scanTooltip,
     );
   }
 }
@@ -124,8 +238,8 @@ class HomeStorageLine extends ConsumerWidget {
         final tone = ratio > 0.9
             ? RecTone.danger
             : ratio > 0.75
-                ? RecTone.warning
-                : RecTone.neutral;
+            ? RecTone.warning
+            : RecTone.neutral;
         final text = h.daysLeft == null
             ? s.storageUsed(
                 formatBytes(h.snapshot.usedBytes),
@@ -134,7 +248,11 @@ class HomeStorageLine extends ConsumerWidget {
             : s.storageDaysLeft(h.daysLeft!);
         return Row(
           children: [
-            Icon(Icons.sd_storage_outlined, size: AppIconSizes.sm, color: tone.foreground(c)),
+            Icon(
+              Icons.sd_storage_outlined,
+              size: AppIconSizes.sm,
+              color: tone.foreground(c),
+            ),
             const SizedBox(width: AppSpacing.xs),
             Expanded(
               child: Text(
@@ -173,9 +291,7 @@ class HomeRecentList extends ConsumerWidget {
               ),
             )
           : RecGroupedList(
-              children: [
-                for (final r in list) RecordingTile(recording: r),
-              ],
+              children: [for (final r in list) RecordingTile(recording: r)],
             ),
     );
   }

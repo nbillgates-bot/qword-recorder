@@ -6,7 +6,7 @@ import '../../../app/routes.dart';
 import '../../../l10n/strings_ext.dart';
 import 'widgets/home_sections.dart';
 
-/// 首页：只有四块内容——开始录制、今日摘要、存储提示、最近录像。
+/// 首页：主操作两块大按钮 → 查证据 → 今日摘要 → 存储提示 → 最近录像。
 class HomePage extends StatelessWidget {
   const HomePage({super.key});
 
@@ -24,7 +24,9 @@ class HomePage extends StatelessWidget {
               children: [
                 const SizedBox(height: AppSpacing.sm),
                 const HomeStartButtons(),
-                const SizedBox(height: AppSpacing.md),
+                const SizedBox(height: AppSpacing.xl),
+                const HomeQuickFind(),
+                const SizedBox(height: AppSpacing.lg),
                 const HomeSummary(),
                 const SizedBox(height: AppSpacing.sm),
                 const HomeStorageLine(),

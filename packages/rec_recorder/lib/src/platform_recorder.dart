@@ -108,6 +108,10 @@ class PlatformRecorder implements Recorder {
   }
 
   @override
+  Future<Result<void>> updateWatermark(List<String> lines) =>
+      _invoke('setWatermark', {'watermarkLines': lines});
+
+  @override
   Future<Result<RecordingOutput>> stopRecording() async {
     try {
       final raw = await RecorderChannels.method

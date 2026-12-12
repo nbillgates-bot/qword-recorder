@@ -10,6 +10,7 @@ class RecSearchField extends StatelessWidget {
     super.key,
     required this.hint,
     this.controller,
+    this.focusNode,
     this.onChanged,
     this.onSubmitted,
     this.onScan,
@@ -19,6 +20,7 @@ class RecSearchField extends StatelessWidget {
 
   final String hint;
   final TextEditingController? controller;
+  final FocusNode? focusNode;
   final ValueChanged<String>? onChanged;
   final ValueChanged<String>? onSubmitted;
   final VoidCallback? onScan;
@@ -30,6 +32,7 @@ class RecSearchField extends StatelessWidget {
     final c = context.colors;
     return TextField(
       controller: controller,
+      focusNode: focusNode,
       onChanged: onChanged,
       onSubmitted: onSubmitted,
       autofocus: autofocus,

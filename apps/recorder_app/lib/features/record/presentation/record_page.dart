@@ -45,7 +45,10 @@ class _RecordPageState extends ConsumerState<RecordPage> {
   @override
   Widget build(BuildContext context) {
     final s = context.s;
-    ref.listen(recordControllerProvider.select((st) => st.notice), (prev, next) {
+    ref.listen(recordControllerProvider.select((st) => st.notice), (
+      prev,
+      next,
+    ) {
       if (next == null || next.id == prev?.id) return;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
@@ -96,8 +99,10 @@ class _RecordPageState extends ConsumerState<RecordPage> {
 }
 
 String _noticeText(AppStrings s, RecordNotice n) => switch (n.type) {
-      RecordNoticeType.saved => s.recordSaved(n.subject),
-      RecordNoticeType.autoStopped => s.recordAutoStopped(n.subject),
-      RecordNoticeType.invalidCode => s.recordInvalidCode(n.subject),
-      RecordNoticeType.failed => s.recordFailed(n.subject),
-    };
+  RecordNoticeType.saved =>
+    n.subject.isEmpty ? s.recordSavedNoCode : s.recordSaved(n.subject),
+  RecordNoticeType.autoStopped => s.recordAutoStopped(n.subject),
+  RecordNoticeType.bound => s.recordBound(n.subject),
+  RecordNoticeType.invalidCode => s.recordInvalidCode(n.subject),
+  RecordNoticeType.failed => s.recordFailed(n.subject),
+};

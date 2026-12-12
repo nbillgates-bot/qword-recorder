@@ -53,6 +53,15 @@ final class RecordingMathTests: XCTestCase {
     XCTAssertEqual(target, 1.0, accuracy: 0.0001)
   }
 
+  /// 放大后条码会变大，若没有迟滞区间就会“放大一档 → 立刻缩回 → 再放大”，画面抖。
+  func testZoomHoldsInsideHysteresisBand() {
+    let width = (RecordingMath.autoZoomBarcodeWidth + RecordingMath.autoZoomReleaseWidth) / 2
+    let target = RecordingMath.autoZoomTarget(
+      barcodeWidth: width, currentZoom: 1.5, deviceMaxZoom: 8, autoEnabled: true, manualZoom: nil
+    )
+    XCTAssertEqual(target, 1.5, accuracy: 0.0001, "迟滞区间内应保持当前倍数")
+  }
+
   func testManualZoomDisablesAutoZoom() {
     let target = RecordingMath.autoZoomTarget(
       barcodeWidth: 0.05, currentZoom: 1.4, deviceMaxZoom: 8, autoEnabled: true, manualZoom: 1.4

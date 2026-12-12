@@ -4,7 +4,7 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.hardware.camera.any" android:required="true" />
     <application
-        android:label="recorder_app"
+        android:label="发拆录"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

@@ -88,6 +88,10 @@ abstract interface class Recorder {
 
   Future<Result<void>> startRecording(RecordingRequest request);
 
+  /// 录制中替换烧进画面的水印文字。
+  /// 先开录、后识别出单号时用：画面持续在录，只是从这一刻起水印带上单号。
+  Future<Result<void>> updateWatermark(List<String> lines);
+
   Future<Result<RecordingOutput>> stopRecording();
 
   Future<void> dispose();

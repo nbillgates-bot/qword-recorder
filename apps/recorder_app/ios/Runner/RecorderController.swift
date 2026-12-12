@@ -39,7 +39,19 @@ final class RecorderController: NSObject {
 
   private var lastCode: String?
   private var lastCodeAt: Date = .distantPast
+
+  /// 最近一次识别到任何面单（含冷却期内的重复帧），空闲回落用它判断。
+  private var lastBarcodeAt: Date = .distantPast
   private let sameCodeCooldown: TimeInterval = 1.5
+
+  /// 录制中也要持续识别面单，用于自动切单，所以识别与编码必须错开：
+  /// 每隔几帧做一次 Vision 识别，其余帧只编码，避免抢 CPU 掉帧。
+  private var frameTick = 0
+  private let analyzeEveryFrames = 4
+
+  /// 录制的起始时间戳。AVAssetWriter 的时间轴必须从这个时刻开始，
+  /// 之前用 .zero 会让视频时间轴整体前移，播放器里前面一大段是空白。
+  private var recordingStartTime: CMTime?
 
   private let timeFormatter: DateFormatter = {
     let f = DateFormatter()
@@ -79,8 +91,9 @@ final class RecorderController: NSObject {
           result(FlutterError(code: "permission", message: "Camera permission denied", details: nil))
           return
         }
-        self?.startSession()
-        result(nil)
+        // 必须等会话真正跑起来、纹理已注册之后再回调，
+        // 否则 Dart 侧紧接着拿纹理 ID 会拿到 -1，预览区就一直是黑的。
+        self?.startSession { result(nil) }
       }
     case "startRecording":
       let args = call.arguments as? [String: Any] ?? [:]
@@ -91,6 +104,11 @@ final class RecorderController: NSObject {
       )
     case "stopRecording":
       stopRecording(result: result)
+    case "setWatermark":
+      // 先开录后识别：开录时可能还不知道单号，识别到之后再改烧进画面的文字。
+      let lines = (call.arguments as? [String: Any])?["watermarkLines"] as? [String] ?? []
+      watermarkLines = lines
+      result(nil)
     case "setZoom":
       let zoom = (call.arguments as? [String: Any])?["zoom"] as? Double ?? 1
       setZoom(CGFloat(zoom))
@@ -123,9 +141,17 @@ final class RecorderController: NSObject {
     }
   }
 
-  private func startSession() {
+  private func startSession(completion: @escaping () -> Void = {}) {
     sessionQueue.async { [weak self] in
-      guard let self, self.session.inputs.isEmpty else { return }
+      guard let self else { return }
+      // 已经在跑就直接返回；纹理可用之前也要等它注册好再回调。
+      guard self.session.inputs.isEmpty else {
+        DispatchQueue.main.async {
+          self.registerTextureIfNeeded()
+          completion()
+        }
+        return
+      }
       self.session.beginConfiguration()
       self.session.sessionPreset = .hd1280x720
 
@@ -155,11 +181,18 @@ final class RecorderController: NSObject {
       self.session.startRunning()
 
       DispatchQueue.main.async {
-        let tex = PreviewTexture()
-        self.texture = tex
-        self.previewTextureId = self.textureRegistry?.register(tex)
+        self.registerTextureIfNeeded()
+        completion()
       }
     }
+  }
+
+  /// 纹理只注册一次。重复注册会让 Dart 侧拿到新旧两个 ID，画面闪一下又变黑。
+  private func registerTextureIfNeeded() {
+    guard previewTextureId == nil else { return }
+    let tex = PreviewTexture()
+    texture = tex
+    previewTextureId = textureRegistry?.register(tex)
   }
 
   private func stopSession() {
@@ -249,7 +282,8 @@ final class RecorderController: NSObject {
       result(FlutterError(code: "io", message: "writer start failed", details: nil))
       return
     }
-    writer.startSession(atSourceTime: .zero)
+    // 会话起点在收到第一帧时才确定（captureOutput 里），这里先置空。
+    recordingStartTime = nil
 
     assetWriter = writer
     videoInput = input
@@ -268,22 +302,50 @@ final class RecorderController: NSObject {
     isRecording = false
     watermarkLines = []
     videoInput?.markAsFinished()
+
+    // 一帧都没写进去（相机还没出画面就被结束），finishWriting 会失败且文件为空。
+    // 直接取消并回错，避免 Dart 侧永远等一个不会来的结果。
+    guard recordingStartTime != nil else {
+      writer.cancelWriting()
+      cleanupWriter()
+      DispatchQueue.main.async {
+        result(FlutterError(code: "empty", message: "no frames captured", details: nil))
+        self.eventSink?(["type": "state", "status": "previewing"])
+      }
+      return
+    }
+
     writer.finishWriting { [weak self] in
       guard let self else { return }
       let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
       let hash = (try? Data(contentsOf: url)).map { SHA256.hash($0) } ?? ""
-      self.assetWriter = nil
-      self.videoInput = nil
-      self.pixelBufferAdaptor = nil
+      let failed = writer.status == .failed
+      self.cleanupWriter()
       DispatchQueue.main.async {
-        result([
-          "segmentPaths": [url.path],
-          "segmentHashes": [hash],
-          "sizeBytes": size,
-        ])
+        if failed || size == 0 {
+          result(FlutterError(
+            code: "io",
+            message: writer.error?.localizedDescription ?? "writer finished without data",
+            details: nil
+          ))
+        } else {
+          result([
+            "segmentPaths": [url.path],
+            "segmentHashes": [hash],
+            "sizeBytes": size,
+          ])
+        }
         self.eventSink?(["type": "state", "status": "previewing"])
       }
     }
+  }
+
+  private func cleanupWriter() {
+    assetWriter = nil
+    videoInput = nil
+    pixelBufferAdaptor = nil
+    outputURL = nil
+    recordingStartTime = nil
   }
 
   // MARK: - Debug injection
@@ -330,10 +392,14 @@ final class RecorderController: NSObject {
   }
 
   private func handle(result observation: VNBarcodeObservation?) {
-    guard let observation, let payload = observation.payloadStringValue else { return }
+    guard let observation, let payload = observation.payloadStringValue else {
+      // 这一帧没有面单：交给空闲回落逻辑决定要不要缩回广角。
+      return
+    }
     let code = payload.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !code.isEmpty else { return }
     let now = Date()
+    lastBarcodeAt = now
     if code == lastCode, now.timeIntervalSince(lastCodeAt) < sameCodeCooldown { return }
     lastCode = code
     lastCodeAt = now
@@ -360,6 +426,7 @@ final class RecorderController: NSObject {
   }
 
   /// 把对焦点移到条码中心；条码过小时按步进自动放大。判定规则见 RecordingMath。
+  /// 放大是为了让人和录下来的画面都看清面单细节（收件信息、重量、条码）。
   private func focusAndZoom(on boundingBox: CGRect) {
     sessionQueue.async { [weak self] in
       guard let self, let device = self.videoDevice else { return }
@@ -392,6 +459,23 @@ final class RecorderController: NSObject {
     }
   }
 
+  /// 一段时间没识别到面单就缩回 1x。否则一旦放大到 3x，
+  /// 换下一件货时条码已经跑出画面，就再也识别不到、也永远缩不回来。
+  private func relaxZoomIfIdle() {
+    guard autoZoomEnabled, manualZoom == nil else { return }
+    guard Date().timeIntervalSince(lastBarcodeAt) > RecordingMath.zoomIdleReset else { return }
+    sessionQueue.async { [weak self] in
+      guard let self, let device = self.videoDevice, device.videoZoomFactor > 1.01 else { return }
+      do {
+        try device.lockForConfiguration()
+        device.videoZoomFactor = 1
+        device.unlockForConfiguration()
+      } catch {
+        NSLog("relaxZoom failed: \(error)")
+      }
+    }
+  }
+
   private func currentZoom() -> CGFloat { videoDevice?.videoZoomFactor ?? 1 }
 
   private func sendError(_ message: String) {
@@ -411,15 +495,32 @@ extension RecorderController: AVCaptureVideoDataOutputSampleBufferDelegate {
   ) {
     guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
 
+    // 预览纹理必须每帧都刷新，否则 Flutter 纹理永远是空的，预览区只是一块黑底。
+    // 录制中送带水印的那一帧，让屏幕和录下来的画面完全一致。
+    var frameForPreview = pixelBuffer
+
     if isRecording, let adaptor = pixelBufferAdaptor, let writer = assetWriter,
-       let input = videoInput, input.isReadyForMoreMediaData, writer.status == .writing {
+       let input = videoInput, writer.status == .writing {
       let time = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-      if let overlaid = overlay(pixelBuffer: pixelBuffer) {
-        adaptor.append(overlaid, withPresentationTime: time)
+      if recordingStartTime == nil {
+        recordingStartTime = time
+        writer.startSession(atSourceTime: time)
       }
-    } else {
-      // 不在录制时才做识别，避免和编码抢 CPU。
+      if input.isReadyForMoreMediaData, let overlaid = overlay(pixelBuffer: pixelBuffer) {
+        adaptor.append(overlaid, withPresentationTime: time)
+        frameForPreview = overlaid
+      }
+    }
+
+    texture?.update(frameForPreview)
+    textureRegistry?.textureFrameAvailable(previewTextureId ?? -1)
+
+    // 识别在录制中也要继续跑：切单靠的就是录制中持续读到下一张面单。
+    // 用跳帧的方式降低开销，编码仍然逐帧进行。
+    frameTick += 1
+    if frameTick % analyzeEveryFrames == 0 {
       detectBarcode(in: pixelBuffer)
+      relaxZoomIfIdle()
     }
   }
 

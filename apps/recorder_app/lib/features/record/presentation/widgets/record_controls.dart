@@ -12,7 +12,8 @@ import '../../../../shared/recording_kind_ui.dart';
 import '../../../../shared/recording_tile.dart';
 import '../../application/record_controller.dart';
 
-/// 模式切换、提示、结束 / 手动输入 / 模拟扫码按钮。
+/// 模式切换、当前状态、结束 / 手动输入 / 模拟扫码。
+/// 录制是进页面自动开始的，所以这里不再有“开始”按钮，只有结束。
 class RecordControls extends ConsumerWidget {
   const RecordControls({super.key});
 
@@ -29,20 +30,20 @@ class RecordControls extends ConsumerWidget {
         RecSegmented<RecordingKind>(
           segments: [
             for (final k in RecordingKind.values)
-              RecSegment(value: k, label: k.label(s), icon: k.icon, tone: k.tone),
+              RecSegment(
+                value: k,
+                label: k.label(s),
+                icon: k.icon,
+                tone: k.tone,
+              ),
           ],
           value: st.isRecording ? (st.recorder.kind ?? st.kind) : st.kind,
           onChanged: st.isRecording ? null : ctrl.setKind,
         ),
-        const SizedBox(height: AppSpacing.sm),
-        Text(
-          st.isRecording
-              ? '${s.recordAutoSplitHint}。${s.recordModeLocked}'
-              : s.recordIdleHint,
-          style: AppTextStyles.caption.copyWith(color: c.textSecondary),
-        ),
+        const SizedBox(height: AppSpacing.md),
+        _StatusBlock(state: st),
         const SizedBox(height: AppSpacing.lg),
-        if (st.isRecording) ...[
+        if (st.isRecording)
           RecButton(
             label: s.recordStop,
             icon: Icons.stop_rounded,
@@ -50,12 +51,25 @@ class RecordControls extends ConsumerWidget {
             size: RecButtonSize.large,
             expand: true,
             onPressed: ctrl.stop,
+          )
+        else if (st.phase == RecordPhase.stopped)
+          RecButton(
+            label: s.recordRestart,
+            icon: Icons.fiber_manual_record_rounded,
+            size: RecButtonSize.large,
+            expand: true,
+            onPressed: ctrl.restart,
           ),
+        if (st.isRecording) ...[
           const SizedBox(height: AppSpacing.md),
+          Text(
+            '${s.recordAutoSplitHint}。${s.recordModeLocked}',
+            style: AppTextStyles.caption.copyWith(color: c.textSecondary),
+          ),
         ],
         if (ref.watch(debugOverlayProvider))
           Padding(
-            padding: const EdgeInsets.only(bottom: AppSpacing.md),
+            padding: const EdgeInsets.only(top: AppSpacing.md),
             child: RecButton(
               label: s.recordInjectLabel,
               icon: Icons.science_outlined,
@@ -64,6 +78,7 @@ class RecordControls extends ConsumerWidget {
               onPressed: () => _injectTestLabel(context),
             ),
           ),
+        const SizedBox(height: AppSpacing.md),
         Row(
           children: [
             Expanded(
@@ -102,9 +117,9 @@ class RecordControls extends ConsumerWidget {
       await controller.invokeMethod<void>('injectFrame', {'path': path});
     } on Object catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('$e')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('$e')));
       }
     }
   }
@@ -129,7 +144,72 @@ class RecordControls extends ConsumerWidget {
       confirmLabel: s.confirm,
       cancelLabel: s.cancel,
     );
-    if (raw != null) ctrl.submitManual(raw);
+    if (raw != null && raw.trim().isNotEmpty) ctrl.submitManual(raw);
+  }
+}
+
+/// 当前这一段在做什么：等相机、录制中待识别、录制中已识别、已结束。
+/// 用户不开录也点不出效果，所以状态必须一眼读懂。
+class _StatusBlock extends StatelessWidget {
+  const _StatusBlock({required this.state});
+
+  final RecordSessionState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.s;
+    final c = context.colors;
+    final (icon, color, text) = switch (state.phase) {
+      RecordPhase.starting => (
+        Icons.hourglass_top_rounded,
+        c.textSecondary,
+        s.recordCameraStarting,
+      ),
+      RecordPhase.awaitingCode => (
+        Icons.center_focus_strong_rounded,
+        c.warning,
+        s.recordAwaitingCode,
+      ),
+      RecordPhase.capturing => (
+        Icons.fiber_manual_record_rounded,
+        c.recording,
+        state.trackingNo == null || state.trackingNo!.isEmpty
+            ? s.recordRecording
+            : '${s.recordRecording}  ${state.trackingNo}',
+      ),
+      RecordPhase.stopped => (
+        Icons.check_circle_outline_rounded,
+        c.success,
+        s.recordReady,
+      ),
+      RecordPhase.failed => (
+        Icons.error_outline_rounded,
+        c.danger,
+        s.recordFailed(''),
+      ),
+    };
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: c.surfaceMuted,
+        borderRadius: AppRadius.mdAll,
+        border: Border.all(color: c.border),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(AppSpacing.md),
+        child: Row(
+          children: [
+            Icon(icon, size: AppIconSizes.md, color: color),
+            const SizedBox(width: AppSpacing.sm),
+            Expanded(
+              child: Text(
+                text,
+                style: AppTextStyles.label.copyWith(color: c.textPrimary),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
