@@ -64,19 +64,62 @@ class _RecordControlsState extends ConsumerState<RecordControls> {
         _ => s.lensWide,
       };
 
+  /// 焦段胶囊的定位锚点。焦段列表要贴着它弹出，不能飘到屏幕中间。
+  final _lensKey = GlobalKey();
+
   /// 焦段选择弹窗。
   ///
-  /// 用深色浮层贴在按钮上方，而不是标准底部弹窗：录制页本来就是深色，
-  /// 底部弹出会把结束按钮盖住，而且用户要的是"就地切换"，不该跳一次层级。
+  /// 紧贴胶囊正上方弹出，而不是屏幕居中的对话框——胶囊在屏幕底部，
+  /// 中间弹窗离手指太远，选完还得再挪回去，操作很别扭。
   Future<void> _openLensPicker(AppStrings s, AppColors c) async {
-    final picked = await showDialog<String>(
+    final box = _lensKey.currentContext?.findRenderObject() as RenderBox?;
+    final overlay =
+        Overlay.of(context).context.findRenderObject() as RenderBox?;
+    if (box == null || overlay == null) return;
+
+    // 胶囊在 overlay 坐标系里的位置，用来算弹出框的锚点。
+    final topLeft = box.localToGlobal(Offset.zero, ancestor: overlay);
+    const rowHeight = 48.0;
+    final menuHeight = rowHeight * _lenses.length + AppSpacing.sm * 2;
+
+    final picked = await showMenu<String>(
       context: context,
-      barrierColor: Colors.black26,
-      builder: (dialogContext) => _LensPickerDialog(
-        lenses: _lenses,
-        current: _lens,
-        labelOf: (lens) => _lensLabel(s, lens),
+      color: c.preview.withValues(alpha: 0.96),
+      shape: RoundedRectangleBorder(borderRadius: AppRadius.lgAll),
+      // 弹出框底边贴在胶囊上方 4px 处，左边和胶囊对齐。
+      position: RelativeRect.fromLTRB(
+        topLeft.dx,
+        topLeft.dy - menuHeight - AppSpacing.xs,
+        overlay.size.width - topLeft.dx - box.size.width,
+        overlay.size.height - topLeft.dy,
       ),
+      items: [
+        for (final lens in _lenses)
+          PopupMenuItem<String>(
+            value: lens,
+            height: rowHeight,
+            child: Row(
+              children: [
+                Icon(
+                  lens == _lens
+                      ? Icons.check_circle_rounded
+                      : Icons.circle_outlined,
+                  size: 18,
+                  color: lens == _lens ? c.brand : c.onPreview,
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                Text(
+                  _lensLabel(s, lens),
+                  style: AppTextStyles.body.copyWith(
+                    color: lens == _lens ? c.brand : c.onPreview,
+                    fontWeight:
+                        lens == _lens ? FontWeight.w600 : FontWeight.w400,
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
     );
     if (picked != null && picked != _lens) await _selectLens(picked);
   }
@@ -128,6 +171,7 @@ class _RecordControlsState extends ConsumerState<RecordControls> {
             // 原来平铺三个按钮会把画面挤矮，胶囊只占一个图标的宽度。
             if (_lenses.length > 1 && !_isFront) ...[
               _LensPill(
+                key: _lensKey,
                 label: _lensLabel(s, _lens),
                 onTap: () => _openLensPicker(s, c),
               ),
@@ -290,7 +334,7 @@ class _ManualInputSheetState extends State<_ManualInputSheet> {
 /// 好处是只占一行里的一小块，画面能留得更大；而且焦段本来就是低频操作，
 /// 没必要一直占着主界面。
 class _LensPill extends StatelessWidget {
-  const _LensPill({required this.label, required this.onTap});
+  const _LensPill({super.key, required this.label, required this.onTap});
 
   final String label;
   final VoidCallback onTap;
@@ -326,74 +370,6 @@ class _LensPill extends StatelessWidget {
               ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-/// 焦段单选弹窗。深色卡片浮在中间偏下，点空白处关闭。
-class _LensPickerDialog extends StatelessWidget {
-  const _LensPickerDialog({
-    required this.lenses,
-    required this.current,
-    required this.labelOf,
-  });
-
-  final List<String> lenses;
-  final String current;
-  final String Function(String) labelOf;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return Center(
-      child: Material(
-        color: Colors.transparent,
-        child: Container(
-          width: 210,
-          padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
-          decoration: BoxDecoration(
-            // 深色半透明卡片：录制页背景是画面本身，纯白卡片会非常刺眼。
-            color: c.preview.withValues(alpha: 0.94),
-            borderRadius: AppRadius.lgAll,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final lens in lenses)
-                InkWell(
-                  onTap: () => Navigator.of(context).pop(lens),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.md,
-                      vertical: AppSpacing.sm,
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          lens == current
-                              ? Icons.check_circle_rounded
-                              : Icons.circle_outlined,
-                          size: 18,
-                          color: lens == current ? c.brand : c.onPreview,
-                        ),
-                        const SizedBox(width: AppSpacing.sm),
-                        Text(
-                          labelOf(lens),
-                          style: AppTextStyles.body.copyWith(
-                            color: lens == current ? c.brand : c.onPreview,
-                            fontWeight: lens == current
-                                ? FontWeight.w600
-                                : FontWeight.w400,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
-          ),
         ),
       ),
     );
