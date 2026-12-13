@@ -240,6 +240,11 @@ class _SwipeableRowState extends ConsumerState<_SwipeableRow> {
             label: isDisputed ? s.videoUnmarkDisputed : s.videoMarkDisputed,
           ),
           SlidableAction(
+            // autoClose 必须关掉：默认 true 时点一下就收起面板，
+            // 于是第一次点"删除"只是把面板关掉、按钮根本来不及变成
+            // 「确认删除」，看起来就是"点一次就删了"或者"点了没反应"。
+            // 关掉后第一次点击停在那，按钮切换成确认态，第二次才真删。
+            autoClose: false,
             onPressed: (_) => _tapDelete(),
             backgroundColor: _armed ? c.danger : c.surfaceMuted,
             foregroundColor: _armed ? c.onBrand : c.textPrimary,

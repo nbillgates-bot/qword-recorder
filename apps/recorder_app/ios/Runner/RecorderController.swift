@@ -327,26 +327,28 @@ final class RecorderController: NSObject {
 
   /// 把连接设成竖屏。
   ///
-  /// 角度要按前后摄像头分开选，这是关键：
-  /// - **后置**传感器按横屏正向出图，竖屏需要顺时针转 90°。
-  /// - **前置**传感器是反装的（相当于把后置旋转了 180°），竖屏需要转 270°。
+  /// 前后摄像头**角度都是 90°**，这是两件事被混在一起造成的误解：
+  /// - 逆时针转 90° 是纠正传感器方向（前后一样）
+  /// - 水平翻转是纠正前置的镜像（只有前置需要）
   ///
-  /// 原来只试 90 一个值，翻转后前置拿到的是 90°，等于转反了方向，
-  /// 画面就整个歪了 90 度。现在按位置取对应的角度，取不到再回退到另一个。
+  /// 我上一版把前置写成 270°，等于多转了 180°，画面直接倒过来。
+  /// 现在角度统一 90，前置另外打开镜像。
   private func setPortraitRotation(on connection: AVCaptureConnection) {
     let isFront = videoDevice?.position == .front
-    // 前置 270、后置 90；各自的另一个值作为回退。
-    let candidates: [CGFloat] = isFront ? [270, 90, 0] : [90, 270, 0]
+
+    // 前置预览必须镜像：用户抬右手，屏幕上应该也是右边那只手。
+    // 录制的是证据视频，镜像与否不影响可读性，但和预览一致更重要。
+    if isFront, connection.isVideoMirroringSupported {
+      connection.isVideoMirrored = true
+    }
 
     #if compiler(>=5.9)
       if #available(iOS 17.0, *) {
-        for angle in candidates
-        where connection.isVideoRotationAngleSupported(angle) {
-          connection.videoRotationAngle = angle
-          NSLog(
-            "videoRotationAngle -> \(angle) (\(isFront ? "front" : "back"))"
-          )
-          return
+        if connection.isVideoRotationAngleSupported(90) {
+          connection.videoRotationAngle = 90
+          NSLog("videoRotationAngle -> 90 (\(isFront ? "front" : "back"))")
+        } else {
+          NSLog("videoRotationAngle 90 unsupported, angle left as-is")
         }
         return
       }
