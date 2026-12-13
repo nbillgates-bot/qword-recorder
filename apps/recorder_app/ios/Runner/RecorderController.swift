@@ -63,6 +63,10 @@ final class RecorderController: NSObject {
   /// 每帧复用，CIContext 创建开销大，逐帧 new 会拖垮帧率。
   private static let ciContext = CIContext(options: [.cacheIntermediates: false])
 
+  /// 旋转后的帧缓冲，逐帧复用。4K BGRA 一帧 33MB，每秒新建 30 次会造成明显
+  /// 的内存抖动，手机上能直接看到掉帧。
+  private var portraitBuffer: CVPixelBuffer?
+
   /// 写进视频文件的长边像素。由设置页的 720P/1080P 决定，开录时设置。
   ///
   /// 采集用 4K（为了远处条码有足够像素可解），但落盘不必是 4K：
@@ -312,50 +316,81 @@ final class RecorderController: NSObject {
     return AVCaptureDevice.default(for: .video)
   }
 
-  /// 把预览和录制的画面转正。
+  /// 把传感器方向的帧转成竖屏正向。
   ///
-  /// 相机传感器按横屏方向出图，不设置旋转的话，竖着拿手机拍到的画面会被横过来，
-  /// 预览纹理和写进视频的帧都会是躺倒的。App 锁竖屏，所以固定用 90 度。
+  /// 传感器按横屏出图（宽 > 高），竖着拿手机时必须转 90°。前置另外要水平镜像，
+  /// 否则用户抬右手、屏幕上却是左边那只手。
   ///
-  /// iOS 17 把 videoOrientation 换成了 videoRotationAngle，两个符号在 Xcode 14 的
-  /// iOS 16 SDK 里都没有，所以用编译器版本隔离：老工具链走 else 分支（只有老 API），
-  /// CI 的 Xcode 26 才编译 iOS 17 那条路径。
-  private func updateVideoRotation() {
-    guard let connection = videoOutput.connection(with: .video) else { return }
-    setPortraitRotation(on: connection)
-  }
+  /// 用软件旋转而不是 connection.videoRotationAngle，是因为后者在切换 input
+  /// 之后的行为不确定：可能不生效、可能只对某一路输出生效，而且不报错。
+  /// 自己转像素，结果和缓冲区内容严格一致。
+  ///
+  /// 复用同一块输出缓冲区：4K BGRA 一帧 33MB，每秒新建 30 次会造成明显的内存抖动。
+  private func rotatedToPortrait(_ buffer: CVPixelBuffer) -> CVPixelBuffer {
+    let srcWidth = CVPixelBufferGetWidth(buffer)
+    let srcHeight = CVPixelBufferGetHeight(buffer)
+    // 已经是竖屏（高 ≥ 宽）说明不需要转，原样返回。
+    guard srcWidth > srcHeight else { return buffer }
 
-  /// 把连接设成竖屏。
-  ///
-  /// 前后摄像头**角度都是 90°**，这是两件事被混在一起造成的误解：
-  /// - 逆时针转 90° 是纠正传感器方向（前后一样）
-  /// - 水平翻转是纠正前置的镜像（只有前置需要）
-  ///
-  /// 我上一版把前置写成 270°，等于多转了 180°，画面直接倒过来。
-  /// 现在角度统一 90，前置另外打开镜像。
-  private func setPortraitRotation(on connection: AVCaptureConnection) {
+    let width = srcHeight
+    let height = srcWidth
+
+    if portraitBuffer == nil
+      || CVPixelBufferGetWidth(portraitBuffer!) != width
+      || CVPixelBufferGetHeight(portraitBuffer!) != height {
+      let attrs: [String: Any] = [
+        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+        kCVPixelBufferWidthKey as String: width,
+        kCVPixelBufferHeightKey as String: height,
+        kCVPixelBufferIOSurfacePropertiesKey as String: [:] as CFDictionary,
+      ]
+      var created: CVPixelBuffer?
+      guard CVPixelBufferCreate(
+        kCFAllocatorDefault, width, height,
+        kCVPixelFormatType_32BGRA, attrs as CFDictionary, &created
+      ) == kCVReturnSuccess else { return buffer }
+      portraitBuffer = created
+    }
+    guard let out = portraitBuffer else { return buffer }
+
     let isFront = videoDevice?.position == .front
 
-    // 前置预览必须镜像：用户抬右手，屏幕上应该也是右边那只手。
-    // 录制的是证据视频，镜像与否不影响可读性，但和预览一致更重要。
-    if isFront, connection.isVideoMirroringSupported {
-      connection.isVideoMirrored = true
+    // CIImage 原点在左下。逆时针转 90°：(x,y) → (-y, x)，
+    // 再平移 (srcHeight, 0) 把负坐标挪回正区间。
+    // 前置在转完之后再做一次水平翻转（镜像）。
+    var transform = CGAffineTransform(rotationAngle: .pi / 2)
+      .translatedBy(x: 0, y: -CGFloat(srcWidth))
+    if isFront {
+      // 镜像：沿竖屏画面的中轴左右翻。
+      transform = transform.concatenating(
+        CGAffineTransform(scaleX: -1, y: 1)
+          .translatedBy(x: -CGFloat(width), y: 0)
+      )
     }
 
+    let frame = CIImage(cvPixelBuffer: buffer).transformed(by: transform)
+    Self.ciContext.render(
+      frame, to: out,
+      bounds: CGRect(x: 0, y: 0, width: width, height: height),
+      colorSpace: CGColorSpaceCreateDeviceRGB()
+    )
+    return out
+  }
+
+  /// 把预览和录制的画面转正。
+  ///
+  /// 现在旋转在 `rotatedToPortrait` 里按帧完成，这里把连接层的旋转关掉——
+  /// 两边同时开会转两次（90 + 90 = 180），画面反而倒过来。
+  private func updateVideoRotation() {
+    guard let connection = videoOutput.connection(with: .video) else { return }
     #if compiler(>=5.9)
       if #available(iOS 17.0, *) {
-        if connection.isVideoRotationAngleSupported(90) {
-          connection.videoRotationAngle = 90
-          NSLog("videoRotationAngle -> 90 (\(isFront ? "front" : "back"))")
-        } else {
-          NSLog("videoRotationAngle 90 unsupported, angle left as-is")
-        }
+        connection.videoRotationAngle = 0
         return
       }
     #endif
-    // iOS 17 之前没有角度 API，.portrait 由系统按传感器位置自动处理。
     if connection.isVideoOrientationSupported {
-      connection.videoOrientation = .portrait
+      connection.videoOrientation = .landscapeRight
     }
   }
 
@@ -1222,7 +1257,14 @@ extension RecorderController: AVCaptureVideoDataOutputSampleBufferDelegate {
     didOutput sampleBuffer: CMSampleBuffer,
     from connection: AVCaptureConnection
   ) {
-    guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+    guard let rawBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+
+    // 旋转在这里一次性做完，之后预览、录制、识别全都用转正后的这一份。
+    //
+    // 为什么不用 connection.videoRotationAngle：它在前后摄像头上的行为不稳定，
+    // 换了 input 之后可能不生效、也可能只对某一路输出生效，表现就是"翻转后
+    // 画面还是歪的"，而且没有任何报错。改成自己转像素，结果是确定的。
+    let pixelBuffer = rotatedToPortrait(rawBuffer)
 
     // 预览纹理必须每帧都刷新，否则 Flutter 纹理永远是空的，预览区只是一块黑底。
     // 录制中送带水印的那一帧，让屏幕和录下来的画面完全一致。
