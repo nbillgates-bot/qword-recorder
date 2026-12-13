@@ -318,12 +318,14 @@ final class RecorderController: NSObject {
 
   /// 把传感器方向的帧转成竖屏正向。
   ///
-  /// 传感器按横屏出图（宽 > 高），竖着拿手机时必须转 90°。前置另外要水平镜像，
-  /// 否则用户抬右手、屏幕上却是左边那只手。
+  /// 传感器按横屏出图（宽 > 高），竖着拿手机时必须转 90°。
   ///
   /// 用软件旋转而不是 connection.videoRotationAngle，是因为后者在切换 input
   /// 之后的行为不确定：可能不生效、可能只对某一路输出生效，而且不报错。
   /// 自己转像素，结果和缓冲区内容严格一致。
+  ///
+  /// 前后摄像头用同一套变换，不做镜像：镜像是给自拍预览看的，会让画面里的
+  /// 文字左右反过来——面单上的单号一旦被镜像，这段录像作为证据就等于废了。
   ///
   /// 复用同一块输出缓冲区：4K BGRA 一帧 33MB，每秒新建 30 次会造成明显的内存抖动。
   private func rotatedToPortrait(_ buffer: CVPixelBuffer) -> CVPixelBuffer {
@@ -353,22 +355,33 @@ final class RecorderController: NSObject {
     }
     guard let out = portraitBuffer else { return buffer }
 
-    let isFront = videoDevice?.position == .front
+    // CIImage 原点在左下（y 向上）。传感器帧是横屏，竖着拿手机时要让画面
+    // 顺时针转 90° 才正：原来在左上角的内容转到右上角。
+    // 顺时针在 y 向上的坐标系里是负角度。
+    //
+    // 这里只做旋转、不做平移，靠下面的 extent 归零把画面挪回原点。
+    // 原因是 CGAffineTransform 的 translatedBy 是"先平移后旋转"（前置），
+    // 手算平移量极易出错——之前正是平移写错，画面整个被推到可见区域之外，
+    // render 什么都没画，复用的缓冲区一直留着上一帧，看起来像"卡住的正常画面"。
+    // 归零 extent 对任何旋转角度都成立，不会再有这种错位。
+    let transform = CGAffineTransform(rotationAngle: -.pi / 2)
 
-    // CIImage 原点在左下。逆时针转 90°：(x,y) → (-y, x)，
-    // 再平移 (srcHeight, 0) 把负坐标挪回正区间。
-    // 前置在转完之后再做一次水平翻转（镜像）。
-    var transform = CGAffineTransform(rotationAngle: .pi / 2)
-      .translatedBy(x: 0, y: -CGFloat(srcWidth))
-    if isFront {
-      // 镜像：沿竖屏画面的中轴左右翻。
-      transform = transform.concatenating(
-        CGAffineTransform(scaleX: -1, y: 1)
-          .translatedBy(x: -CGFloat(width), y: 0)
+    let rotated = CIImage(cvPixelBuffer: buffer).transformed(by: transform)
+    let frame = rotated.transformed(
+      by: CGAffineTransform(
+        translationX: -rotated.extent.origin.x,
+        y: -rotated.extent.origin.y
       )
+    )
+
+    // 尺寸对不上说明旋转结果不是预想的竖屏（比如源帧本来就不是横屏），
+    // 这时候原样返回横屏帧，至少画面是真的，不是一块残留的旧画面。
+    guard Int(frame.extent.width) == width,
+          Int(frame.extent.height) == height else {
+      NSLog("rotatedToPortrait size mismatch: \(frame.extent) expected \(width)x\(height)")
+      return buffer
     }
 
-    let frame = CIImage(cvPixelBuffer: buffer).transformed(by: transform)
     Self.ciContext.render(
       frame, to: out,
       bounds: CGRect(x: 0, y: 0, width: width, height: height),
