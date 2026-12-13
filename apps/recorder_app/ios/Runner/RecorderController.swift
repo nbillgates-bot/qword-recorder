@@ -203,7 +203,11 @@ final class RecorderController: NSObject {
         return
       }
       self.session.beginConfiguration()
-      self.session.sessionPreset = .hd1280x720
+      // 用 1080p 而不是 720p：录制和识别共用同一份帧，720p 只有 92 万像素，
+      // 摄像头离面单较远时条码在画面里只有几十像素宽，软件放大也补不回来
+      // ——没有原始像素可放大。1080p 让条码的有效像素直接翻倍。
+      // 代价是编码负载上升约 2.25 倍，但这是识别远处面单的必要代价。
+      self.session.sessionPreset = .hd1920x1080
 
       guard let device = RecorderController.pickDevice(),
         let input = try? AVCaptureDeviceInput(device: device),
@@ -435,8 +439,26 @@ final class RecorderController: NSObject {
   }
 
   /// 切换焦段。这是用户主动选择，**会**改变录制画面。
-  /// 与识别用的软件裁切是两回事：那个不碰相机，这个就是用户要的画面。
+  ///
+  /// 关键点：当前用的是虚拟设备（triple / dualWide），它的
+  /// minAvailableVideoZoomFactor 是 1.0，根本不允许 0.5x。
+  /// 超广角不是靠 zoom 切过去的，而是虚拟设备内部的一个组成部分。
+  /// 所以这里分两条路：
+  /// - 有该镜头的物理设备 → 直接换 input；
+  /// - 虚拟设备 → 用 zoom factor 在它支持的范围内推。
   private func setLens(_ lens: String) -> Bool {
+    guard let current = videoDevice else { return false }
+
+    // 优先换物理镜头。超广角(0.5x)在虚拟设备上做不到，必须换成物理超广角设备。
+    if let physical = Self.physicalDevice(for: lens) {
+      if switchToDevice(physical) {
+        manualZoom = lens == "ultraWide" ? nil : 1.0
+        NSLog("lens \(lens) -> physical \(physical.deviceType.rawValue)")
+        return true
+      }
+    }
+
+    // 找不到物理设备时退回 zoom factor（广角/长焦通常可以）。
     let factor: CGFloat
     switch lens {
     case "ultraWide": factor = 0.5
@@ -444,15 +466,62 @@ final class RecorderController: NSObject {
     case "telephoto": factor = 2.0
     default: return false
     }
-    guard let device = videoDevice else { return false }
-    guard factor >= device.minAvailableVideoZoomFactor,
-          factor <= device.maxAvailableVideoZoomFactor else {
-      NSLog("lens \(lens) unavailable")
+    guard factor >= current.minAvailableVideoZoomFactor,
+          factor <= current.maxAvailableVideoZoomFactor else {
+      NSLog(
+        "lens \(lens) unsupported: want \(factor), "
+          + "device range \(current.minAvailableVideoZoomFactor)"
+          + "..\(current.maxAvailableVideoZoomFactor)"
+      )
       return false
     }
-    // 用户选定的焦段要固定住，别让自动切镜头又改回去。
     manualZoom = factor
-    applyZoom(device, to: factor)
+    applyZoom(current, to: factor)
+    NSLog("lens \(lens) -> zoom \(factor)")
+    return true
+  }
+
+  /// 找指定焦段对应的物理镜头。虚拟设备不能按 deviceType 直接匹配，
+  /// 这里只找真正的单镜头设备。
+  private static func physicalDevice(for lens: String) -> AVCaptureDevice? {
+    let type: AVCaptureDevice.DeviceType
+    switch lens {
+    case "ultraWide": type = .builtInUltraWideCamera
+    case "wide": type = .builtInWideAngleCamera
+    case "telephoto": type = .builtInTelephotoCamera
+    default: return nil
+    }
+    let discovery = AVCaptureDevice.DiscoverySession(
+      deviceTypes: [type], mediaType: .video, position: .back
+    )
+    return discovery.devices.first
+  }
+
+  /// 换掉当前的相机输入。失败时保持原状，不影响正在进行的预览。
+  private func switchToDevice(_ device: AVCaptureDevice) -> Bool {
+    guard let oldInput = session.inputs
+      .compactMap({ $0 as? AVCaptureDeviceInput }).first else { return false }
+    // 已经是这个设备就不用换。
+    if oldInput.device.deviceType == device.deviceType { return true }
+
+    guard let newInput = try? AVCaptureDeviceInput(device: device) else {
+      NSLog("switchToDevice: cannot create input for \(device.deviceType.rawValue)")
+      return false
+    }
+    session.beginConfiguration()
+    session.removeInput(oldInput)
+    guard session.canAddInput(newInput) else {
+      // 换不进去就把原来的装回去，别把预览弄黑。
+      session.addInput(oldInput)
+      session.commitConfiguration()
+      NSLog("switchToDevice: canAddInput failed, rolled back")
+      return false
+    }
+    session.addInput(newInput)
+    session.commitConfiguration()
+    configureFocus(device)
+    // 换设备后连接是新建的，旋转要重新设一次。
+    updateVideoRotation()
     return true
   }
 
@@ -711,6 +780,10 @@ final class RecorderController: NSObject {
       image = image.transformed(
         by: CGAffineTransform(translationX: -rect.minX, y: -rect.minY)
       )
+      // 裁出来的区域本身很小（1/5 画面约 384x216），直接交给 Vision 还是看不清。
+      // 再放大 3 倍：Vision 对更大的输入图检测率高得多，
+      // 代价只是一次 GPU 缩放，比识别失败的代价小。
+      image = image.transformed(by: CGAffineTransform(scaleX: 3, y: 3))
       guard let cg = Self.ciContext.createCGImage(image, from: image.extent) else {
         return nil
       }
