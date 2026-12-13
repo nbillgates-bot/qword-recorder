@@ -107,5 +107,11 @@ abstract interface class Recorder {
   /// 切换焦段。这是用户主动选择，会改变录制画面。
   Future<bool> setLens(String lens);
 
+  /// 按倍数设置变焦（手势缩放用）。会改变录制画面。
+  Future<void> setZoomFactor(double factor);
+
+  /// 当前设备可用的变焦范围。
+  Future<(double min, double max)> zoomRange();
+
   Future<void> dispose();
 }

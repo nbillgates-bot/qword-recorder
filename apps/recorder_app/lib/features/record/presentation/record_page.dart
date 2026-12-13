@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:rec_core/rec_core.dart';
@@ -23,6 +25,8 @@ class RecordPage extends ConsumerStatefulWidget {
 }
 
 class _RecordPageState extends ConsumerState<RecordPage> {
+  OverlayEntry? _noticeOverlay;
+  Timer? _noticeTimer;
   @override
   void initState() {
     super.initState();
@@ -38,6 +42,8 @@ class _RecordPageState extends ConsumerState<RecordPage> {
   @override
   void dispose() {
     // 离开录制页，放开亮屏锁。
+    _noticeTimer?.cancel();
+    _noticeOverlay?.remove();
     ref.read(recordControllerProvider.notifier).setOnRecordPage(false);
     super.dispose();
   }
@@ -57,6 +63,49 @@ class _RecordPageState extends ConsumerState<RecordPage> {
     });
   }
 
+  /// 顶部浮动提示。
+  /// 不用 SnackBar：它固定在底部，正好压住焦段按钮和结束按钮。
+  /// 这里用 OverlayEntry 放在导航栏下方，几秒后自动消失。
+  void _showNotice(AppStrings s, RecordNotice notice) {
+    _noticeOverlay?.remove();
+    final entry = OverlayEntry(
+      builder: (ctx) => Positioned(
+        top: MediaQuery.paddingOf(ctx).top + kToolbarHeight + AppSpacing.sm,
+        left: AppSpacing.lg,
+        right: AppSpacing.lg,
+        child: IgnorePointer(
+          child: Material(
+            color: Colors.transparent,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: ctx.colors.textPrimary,
+                borderRadius: AppRadius.mdAll,
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.lg,
+                  vertical: AppSpacing.md,
+                ),
+                child: Text(
+                  _noticeText(s, notice),
+                  textAlign: TextAlign.center,
+                  style: AppTextStyles.label.copyWith(color: ctx.colors.surface),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    Overlay.of(context).insert(entry);
+    _noticeOverlay = entry;
+    _noticeTimer?.cancel();
+    _noticeTimer = Timer(const Duration(seconds: 2), () {
+      entry.remove();
+      if (_noticeOverlay == entry) _noticeOverlay = null;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = context.s;
@@ -65,9 +114,7 @@ class _RecordPageState extends ConsumerState<RecordPage> {
       next,
     ) {
       if (next == null || next.id == prev?.id) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(_noticeText(s, next))));
+      _showNotice(s, next);
     });
     return Scaffold(
       backgroundColor: context.colors.preview,

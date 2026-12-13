@@ -81,6 +81,16 @@ class FakeRecorder implements Recorder {
     return true;
   }
 
+  double zoomFactor = 1;
+
+  @override
+  Future<void> setZoomFactor(double factor) async {
+    zoomFactor = factor;
+  }
+
+  @override
+  Future<(double, double)> zoomRange() async => (1.0, 8.0);
+
   /// 当前水印行。开录时写入，之后可由 updateWatermark 替换。
   List<String> watermarkLines = const [];
 

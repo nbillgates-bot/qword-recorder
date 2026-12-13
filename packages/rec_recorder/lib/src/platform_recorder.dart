@@ -141,6 +141,26 @@ class PlatformRecorder implements Recorder {
   Future<bool> setLens(String lens) =>
       _torchCall('setLens', {'lens': lens});
 
+  @override
+  Future<void> setZoomFactor(double factor) async {
+    await _invoke('setZoomFactor', {'factor': factor});
+  }
+
+  @override
+  Future<(double, double)> zoomRange() async {
+    try {
+      final raw = await RecorderChannels.method
+          .invokeMethod<Map<dynamic, dynamic>>('zoomRange');
+      final min = (raw?['min'] as num?)?.toDouble() ?? 1.0;
+      final max = (raw?['max'] as num?)?.toDouble() ?? 1.0;
+      return (min, max);
+    } on PlatformException {
+      return (1.0, 1.0);
+    } on MissingPluginException {
+      return (1.0, 1.0);
+    }
+  }
+
   Future<bool> _torchCall(String method, [Map<String, Object?>? args]) async {
     try {
       final on = await RecorderChannels.method.invokeMethod<bool>(method, args);

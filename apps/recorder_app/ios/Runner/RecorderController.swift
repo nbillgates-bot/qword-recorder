@@ -149,6 +149,16 @@ final class RecorderController: NSObject {
       result(nil)
     case "availableLenses":
       result(RecorderController.availableLenses())
+    case "setZoomFactor":
+      let f = (call.arguments as? [String: Any])?["factor"] as? Double ?? 1
+      self.applyManualZoom(CGFloat(f))
+      result(nil)
+    case "zoomRange":
+      let d = self.videoDevice
+      result([
+        "min": Double(d?.minAvailableVideoZoomFactor ?? 1),
+        "max": Double(d?.maxAvailableVideoZoomFactor ?? 1),
+      ])
     case "setLens":
       let lens = (call.arguments as? [String: Any])?["lens"] as? String ?? "wide"
       result(self.setLens(lens))
@@ -481,6 +491,19 @@ final class RecorderController: NSObject {
     return true
   }
 
+  /// 手势缩放：用户双指捏合时按倍数设置。
+  ///
+  /// 注意这里固定 manualZoom，避免自动逻辑（识别）把用户捏出来的倍数改掉。
+  private func applyManualZoom(_ factor: CGFloat) {
+    guard let device = videoDevice else { return }
+    let clamped = max(
+      device.minAvailableVideoZoomFactor,
+      min(factor, device.maxAvailableVideoZoomFactor)
+    )
+    manualZoom = clamped
+    applyZoom(device, to: clamped)
+  }
+
   /// 找指定焦段对应的物理镜头。虚拟设备不能按 deviceType 直接匹配，
   /// 这里只找真正的单镜头设备。
   private static func physicalDevice(for lens: String) -> AVCaptureDevice? {
@@ -698,62 +721,63 @@ final class RecorderController: NSObject {
   /// 与其赌一个方向，不如两个方向都试：竖向解析一次，转 90° 再解析一次，
   /// 哪个出结果用哪个。多一次 Vision 调用的开销远小于识别不到。
   private func detectBarcode(in pixelBuffer: CVPixelBuffer) {
-    guard let first = runBarcodeDetection(pixelBuffer, orientation: .up) else {
-      return
-    }
-    if let obs = first.observation {
+    // 第一轮：整幅画面，当前已知方向。绝大多数情况在这一步就出结果。
+    if let r = runBarcodeDetection(pixelBuffer, orientation: workingOrientation),
+       let obs = r.observation {
       handle(result: obs)
       return
     }
-    // .up 没检测到：换 .right 再试一次（缓冲区仍是横屏的情况）。
-    guard let second = runBarcodeDetection(pixelBuffer, orientation: .right) else {
-      if let box = first.box { trackBarcodeBox(box) }
+    // 第二轮：换另一个方向试一次（缓冲区朝向不确定时用）。
+    let alt: CGImagePropertyOrientation = workingOrientation == .up ? .right : .up
+    if let r = runBarcodeDetection(pixelBuffer, orientation: alt),
+       let obs = r.observation {
+      workingOrientation = alt
+      handle(result: obs)
       return
     }
-    if let obs = second.observation {
-      // 记录实际生效的方向，后续帧先用它，省一次无用调用。
-      workingOrientation = .right
-      handle(result: obs)
-    } else if let box = second.box ?? first.box {
-      // 两个方向都没解出内容，但拿到了条码框。
-      trackBarcodeBox(box)
-      // 在框周围裁一块放大重试：放大只作用于识别图，录制画面不动。
-      if let cropped = runBarcodeDetection(
-        pixelBuffer, orientation: second.observation != nil ? .right : .up,
-        crop: cropAround(box)
-      ), let obs = cropped.observation {
-        handle(result: obs)
+
+    // 到这里两种方向都没读出整幅画面里的条码。
+    // 面单可能在任何位置、也可能太小，所以按分块逐块放大扫。
+    // 这是解决“必须把手机贴到面单跟前”的核心：不是等它变大，而是主动去找。
+    framesWithoutBarcode += 1
+    if framesWithoutBarcode % 2 == 0 {
+      if let hit = scanTiles(pixelBuffer) {
+        handle(result: hit)
         return
       }
-      emitDiagnostics(box: box, decoded: false)
-    } else {
-      // 连框都检测不到。每几帧做一次中心裁切放大重试，打破
-      // “太小 → 检测不到 → 不放大 → 一直太小”的死循环。
-      framesWithoutBarcode += 1
-      // 前几帧就给一次中等放大：远处面单在整幅画面里太小，等轮换到高倍数太慢。
-      if framesWithoutBarcode == 3 {
-        lastSoftwareZoom = 2.0
-        if let cropped = runBarcodeDetection(
-          pixelBuffer, orientation: workingOrientation,
-          crop: centerCrop(softwareZoom: lastSoftwareZoom)
-        ), let obs = cropped.observation {
-          handle(result: obs)
-          return
-        }
-      }
-      if framesWithoutBarcode % 4 == 0 {
-        lastSoftwareZoom = nextSoftwareZoom()
-        if let cropped = runBarcodeDetection(
-          pixelBuffer, orientation: workingOrientation,
-          crop: centerCrop(softwareZoom: lastSoftwareZoom)
-        ), let obs = cropped.observation {
-          handle(result: obs)
-          return
-        }
-      }
-      emitDiagnostics(box: nil, decoded: false)
     }
+    emitDiagnostics(box: lastBarcodeBox, decoded: false)
   }
+
+  /// 分块扫描：把画面切成 3x3，每块单独放大后识别。
+  ///
+  /// 之前只在画面中心裁一块。如果面单不在正中（很常见——手持时往往偏下），
+  /// 再怎么放大也扫不到。分块能覆盖整个画面，代价是非关键帧多跑几次 Vision。
+  /// 只作用在识别图上，录制画面一点不受影响。
+  private func scanTiles(_ pixelBuffer: CVPixelBuffer) -> VNBarcodeObservation? {
+    // 每轮从不同的分块开始，避免总在同一块上排队。
+    let tileStart = framesWithoutBarcode / 2 % 9
+    for offset in 0..<9 {
+      let index = (tileStart + offset) % 9
+      let col = CGFloat(index % 3)
+      let row = CGFloat(index / 3)
+      // 每块取 40% 宽高并留 10% 重叠，避免条码正好被切在接缝上。
+      let w: CGFloat = 0.4
+      let h: CGFloat = 0.4
+      let x = min(max(col * 0.3 + 0.05 - w / 2 + 0.15, 0), 1 - w)
+      let y = min(max(row * 0.3 + 0.05 - h / 2 + 0.15, 0), 1 - h)
+      let crop = CGRect(x: x, y: y, width: w, height: h)
+      lastSoftwareZoom = 1 / w
+      if let r = runBarcodeDetection(
+        pixelBuffer, orientation: workingOrientation, crop: crop
+      ), let box = r.box {
+        trackBarcodeBox(box)
+        if let obs = r.observation { return obs }
+      }
+    }
+    return nil
+  }
+
 
   /// 跑一次检测，可选先按归一化区域裁切。
   ///
@@ -854,9 +878,34 @@ final class RecorderController: NSObject {
     handle(result: request.results?.first)
   }
 
+  /// 条码识别请求。
+  ///
+  /// revision 用最新版：新算法对远景、倾斜、低对比度条码的检测率明显更好。
+  /// symbologies 只保留快递面单会用的，减少误判。
+  ///
+  /// isBarcodeDecodingEnabled 在 iOS 16 上默认是 true，这里显式打开只是防止
+  /// 未来版本改默认值；本机 Xcode 14 的 SDK 没有这个符号，用编译器版本隔离。
+  /// 它**不是**“只有贴近才能识别”的原因，别指望靠它解决问题。
   private func makeBarcodeRequest() -> VNDetectBarcodesRequest {
     let request = VNDetectBarcodesRequest()
-    request.symbologies = [.code128, .code39, .code93, .ean13, .ean8, .qr, .dataMatrix, .itf14]
+    request.symbologies = [
+      .code128,   // 快递面单最常用
+      .code39,
+      .code93,
+      .ean13,
+      .ean8,
+      .itf14,
+      .qr,
+      .dataMatrix,
+    ]
+    #if compiler(>=5.9)
+      if #available(iOS 16.0, *) {
+        request.isBarcodeDecodingEnabled = true
+      }
+    #endif
+    if let latest = VNDetectBarcodesRequest.supportedRevisions.last {
+      request.revision = latest
+    }
     return request
   }
 

@@ -29,6 +29,13 @@ class RecordPreview extends ConsumerStatefulWidget {
 }
 
 class _RecordPreviewState extends ConsumerState<RecordPreview> {
+  /// 手势缩放时的基准倍数。双指捏合按「起始倍数 × 比例」算，
+  /// 不能每帧在上一帧结果上累乘，否则会指数级漂。
+  double _zoomAtGestureStart = 1;
+
+  /// 当前生效的倍数，手势结束时作为下一次的起点。
+  double _currentZoom = 1;
+
   @override
   void initState() {
     super.initState();
@@ -36,6 +43,22 @@ class _RecordPreviewState extends ConsumerState<RecordPreview> {
     // 这里只取纹理 ID。纹理注册完成的信号来得晚，所以轮询几次直到拿到为止。
     WidgetsBinding.instance.addPostFrameCallback((_) => _loadTexture());
   }
+
+  /// 双指捏合缩放。用户捏的时候实时改相机倍数，松手后保持。
+  /// 录制画面会跟着变——这是用户主动操作，不是识别的自动行为。
+  void _onScaleStart(ScaleStartDetails _) {
+    _zoomAtGestureStart = _currentZoom;
+  }
+
+  Future<void> _onScaleUpdate(ScaleUpdateDetails details) async {
+    if (details.pointerCount < 2) return;
+    final target = (_zoomAtGestureStart * details.scale).clamp(1.0, 8.0);
+    _currentZoom = target;
+    await ref.read(recorderProvider).setZoomFactor(target);
+  }
+
+  /// 松手即停在当前倍数，不做惯性——相机变焦带惯性会晃得人晕。
+  void _onScaleEnd(ScaleEndDetails details) {}
 
   Future<void> _loadTexture() async {
     for (var attempt = 0; attempt < 20; attempt++) {
@@ -100,9 +123,17 @@ class _RecordPreviewState extends ConsumerState<RecordPreview> {
         ),
       );
 
+    // 双指捏合缩放。放在最外层，整个预览区都能捏。
+    final interactive = GestureDetector(
+      onScaleStart: _onScaleStart,
+      onScaleUpdate: _onScaleUpdate,
+      onScaleEnd: _onScaleEnd,
+      child: content,
+    );
+
     // 铺满模式由外层给高度；非铺满模式按宽高比撑开。
-    if (widget.fill) return SizedBox.expand(child: content);
-    return AspectRatio(aspectRatio: widget.aspectRatio, child: content);
+    if (widget.fill) return SizedBox.expand(child: interactive);
+    return AspectRatio(aspectRatio: widget.aspectRatio, child: interactive);
   }
 }
 
