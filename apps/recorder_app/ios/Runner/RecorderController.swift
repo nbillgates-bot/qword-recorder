@@ -72,32 +72,11 @@ final class RecorderController: NSObject {
   /// 实测能识别到条码的方向。用于后续帧优先尝试，省掉一次无用调用。
   private var workingOrientation: CGImagePropertyOrientation = .up
 
-  /// 连续多少帧连条码框都没检测到。用于触发“主动扫视”放大。
+  /// 连续多少帧连条码框都没检测到。用于触发软件放大重试。
   private var framesWithoutBarcode = 0
 
-  /// 连条码框都找不到时，主动放大扫一遍。
-  /// 条码小到 Vision 连框都检测不出来时，不这么做就又回到死循环：
-  /// 太小 → 检测不到 → 不放大 → 一直太小。
-  private func scanByZoomingIfNeeded() {
-    guard autoZoomEnabled, manualZoom == nil else { return }
-    guard !isRecording || true else { return }
-    framesWithoutBarcode += 1
-    // 大约每 1 秒（4 帧分析一次 × 8）触发一次。
-    guard framesWithoutBarcode % 8 == 0 else { return }
-    sessionQueue.async { [weak self] in
-      guard let self, let device = self.videoDevice else { return }
-      let current = device.videoZoomFactor
-      let cap = min(device.maxAvailableVideoZoomFactor, RecordingMath.maxAutoZoom)
-      // 逐级放大：1x → 1.5x → 2.2x → 3x，到头后回到 1x 重新扫。
-      let next: CGFloat
-      if current < 1.4 { next = 1.5 }
-      else if current < 2.0 { next = 2.2 }
-      else if current < 2.8 { next = cap }
-      else { next = 1 }
-      NSLog("scan zoom \(String(format: "%.2f", current)) -> \(String(format: "%.2f", next)) (no barcode \(self.framesWithoutBarcode) frames)")
-      self.applyZoom(device, to: next)
-    }
-  }
+  /// 当前软件放大倍数。只用于裁切识别图，**不影响录制画面**。
+  private var lastSoftwareZoom: CGFloat = 1
 
   /// 自上次主动对焦以来过了多少帧。每隔一段时间重新对一次画面中心。
   private var framesSinceFocus = 0
@@ -168,6 +147,11 @@ final class RecorderController: NSObject {
       let lines = (call.arguments as? [String: Any])?["watermarkLines"] as? [String] ?? []
       updateWatermarkLines(lines)
       result(nil)
+    case "availableLenses":
+      result(RecorderController.availableLenses())
+    case "setLens":
+      let lens = (call.arguments as? [String: Any])?["lens"] as? String ?? "wide"
+      result(self.setLens(lens))
     case "setTorch":
       let on = (call.arguments as? [String: Any])?["on"] as? Bool ?? false
       let actual = self.setTorch(on)
@@ -427,6 +411,51 @@ final class RecorderController: NSObject {
     session.inputs.compactMap { ($0 as? AVCaptureDeviceInput)?.device }.first
   }
 
+  /// 这台设备支持哪些焦段。
+  ///
+  /// 不同 iPhone 镜头配置差异很大：SE 和标准版只有广角，Pro 才有超广角和长焦。
+  /// 界面按这个结果决定显示哪几个预设按钮，不支持的直接不显示，
+  /// 而不是给一个按下去没反应的按钮。
+  private static func availableLenses() -> [String] {
+    let discovery = AVCaptureDevice.DiscoverySession(
+      deviceTypes: [
+        .builtInUltraWideCamera,
+        .builtInWideAngleCamera,
+        .builtInTelephotoCamera,
+      ],
+      mediaType: .video,
+      position: .back
+    )
+    let types = Set(discovery.devices.map { $0.deviceType })
+    var result: [String] = []
+    if types.contains(.builtInUltraWideCamera) { result.append("ultraWide") }
+    if types.contains(.builtInWideAngleCamera) { result.append("wide") }
+    if types.contains(.builtInTelephotoCamera) { result.append("telephoto") }
+    return result
+  }
+
+  /// 切换焦段。这是用户主动选择，**会**改变录制画面。
+  /// 与识别用的软件裁切是两回事：那个不碰相机，这个就是用户要的画面。
+  private func setLens(_ lens: String) -> Bool {
+    let factor: CGFloat
+    switch lens {
+    case "ultraWide": factor = 0.5
+    case "wide": factor = 1.0
+    case "telephoto": factor = 2.0
+    default: return false
+    }
+    guard let device = videoDevice else { return false }
+    guard factor >= device.minAvailableVideoZoomFactor,
+          factor <= device.maxAvailableVideoZoomFactor else {
+      NSLog("lens \(lens) unavailable")
+      return false
+    }
+    // 用户选定的焦段要固定住，别让自动切镜头又改回去。
+    manualZoom = factor
+    applyZoom(device, to: factor)
+    return true
+  }
+
   // MARK: - Recording
 
   /// 只登记“要开始录制”，真正的 writer 在第一帧到达时才创建。
@@ -617,40 +646,115 @@ final class RecorderController: NSObject {
       workingOrientation = .right
       handle(result: obs)
     } else if let box = second.box ?? first.box {
-      // 两个方向都没解出内容，但至少拿到了条码框：用它去放大。
+      // 两个方向都没解出内容，但拿到了条码框。
       trackBarcodeBox(box)
-      focusAndZoom(on: box, zoomUntilDecodable: true)
+      // 在框周围裁一块放大重试：放大只作用于识别图，录制画面不动。
+      if let cropped = runBarcodeDetection(
+        pixelBuffer, orientation: second.observation != nil ? .right : .up,
+        crop: cropAround(box)
+      ), let obs = cropped.observation {
+        handle(result: obs)
+        return
+      }
       emitDiagnostics(box: box, decoded: false)
     } else {
-      // 连框都检测不到。这种情况最容易“看起来完全没反应”，
-      // 必须让界面显示出来，否则用户只能猜。
-      scanByZoomingIfNeeded()
+      // 连框都检测不到。每几帧做一次中心裁切放大重试，打破
+      // “太小 → 检测不到 → 不放大 → 一直太小”的死循环。
+      framesWithoutBarcode += 1
+      if framesWithoutBarcode % 6 == 0 {
+        lastSoftwareZoom = nextSoftwareZoom()
+        if let cropped = runBarcodeDetection(
+          pixelBuffer, orientation: workingOrientation,
+          crop: centerCrop(softwareZoom: lastSoftwareZoom)
+        ), let obs = cropped.observation {
+          handle(result: obs)
+          return
+        }
+      }
       emitDiagnostics(box: nil, decoded: false)
     }
   }
 
-  /// 跑一次检测，返回「解出内容的观察结果」或「仅检测到的框」。
+  /// 跑一次检测，可选先按归一化区域裁切。
+  ///
+  /// 裁切只作用于送给 Vision 的这一份图，**录制帧完全不受影响**。
+  /// 这是「不用把手机贴到面单上」的关键：识别可以放大，录制画面保持原样。
   private func runBarcodeDetection(
     _ pixelBuffer: CVPixelBuffer,
-    orientation: CGImagePropertyOrientation
+    orientation: CGImagePropertyOrientation,
+    crop: CGRect? = nil
   ) -> (observation: VNBarcodeObservation?, box: CGRect?)? {
     let request = makeBarcodeRequest()
-    let handler = VNImageRequestHandler(
-      cvPixelBuffer: pixelBuffer, orientation: orientation, options: [:]
-    )
+
+    let handler: VNImageRequestHandler
+    if let crop {
+      var image = CIImage(cvPixelBuffer: pixelBuffer)
+      let extent = image.extent
+      let rect = CGRect(
+        x: extent.minX + crop.minX * extent.width,
+        y: extent.minY + crop.minY * extent.height,
+        width: crop.width * extent.width,
+        height: crop.height * extent.height
+      ).integral
+      image = image.cropped(to: rect)
+      image = image.transformed(
+        by: CGAffineTransform(translationX: -rect.minX, y: -rect.minY)
+      )
+      guard let cg = Self.ciContext.createCGImage(image, from: image.extent) else {
+        return nil
+      }
+      handler = VNImageRequestHandler(cgImage: cg, orientation: orientation, options: [:])
+    } else {
+      handler = VNImageRequestHandler(
+        cvPixelBuffer: pixelBuffer, orientation: orientation, options: [:]
+      )
+    }
+
     guard (try? handler.perform([request])) != nil else { return nil }
     let results = request.results ?? []
+    func mapBack(_ box: CGRect) -> CGRect {
+      guard let crop else { return box }
+      return CGRect(
+        x: crop.minX + box.minX * crop.width,
+        y: crop.minY + box.minY * crop.height,
+        width: box.width * crop.width,
+        height: box.height * crop.height
+      )
+    }
     // 优先挑读得出内容的那一个。
     if let withPayload = results.first(where: {
       $0.payloadStringValue?.isEmpty == false
     }) {
-      return (withPayload, withPayload.boundingBox)
+      return (withPayload, mapBack(withPayload.boundingBox))
     }
-    // 读不出内容也没关系，位置仍然有用——用它去放大。
+    // 读不出内容也没关系，位置仍然有用——用它去裁切放大。
     if let any = results.first {
-      return (nil, any.boundingBox)
+      return (nil, mapBack(any.boundingBox))
     }
     return (nil, nil)
+  }
+
+  /// 软件放大档位轮换：1 → 1.8 → 2.8 → 1。只作用于识别用的裁切图。
+  private func nextSoftwareZoom() -> CGFloat {
+    if lastSoftwareZoom < 1.4 { return 1.8 }
+    if lastSoftwareZoom < 2.4 { return 2.8 }
+    return 1
+  }
+
+  /// 以画面中心为锚点裁一块，等价于对识别图做软件变焦。
+  private func centerCrop(softwareZoom: CGFloat) -> CGRect {
+    let s = max(softwareZoom, 1)
+    let w = 1 / s
+    return CGRect(x: (1 - w) / 2, y: (1 - w) / 2, width: w, height: w)
+  }
+
+  /// 在条码框周围裁一块（比框大几倍，留出余量）。
+  private func cropAround(_ box: CGRect) -> CGRect {
+    let w = min(max(box.width * 3, 0.25), 1)
+    let h = min(max(box.height * 4, 0.15), 1)
+    let x = min(max(box.midX - w / 2, 0), 1 - w)
+    let y = min(max(box.midY - h / 2, 0), 1 - h)
+    return CGRect(x: x, y: y, width: w, height: h)
   }
 
   private func detectBarcode(in cgImage: CGImage) {
@@ -672,19 +776,17 @@ final class RecorderController: NSObject {
       return
     }
 
-    // 关键：Vision 可能“看到了条码但读不出内容”（条码太小、模糊）。
-    // 这种情况 payload 为空，但 boundingBox 是有效的。
-    // 必须先用这个位置去放大并对焦——否则条码一直太小 → 一直读不出来
-    // → 一直不去放大，只能把手机贴到面单跟前。
-    // 这就是之前“必须靠很近才能识别”的根本原因。
+    // Vision 可能“看到了条码但读不出内容”（条码太小、模糊）。
+    // 这种情况 payload 为空，但 boundingBox 仍然有效。
+    // 放大这一步已经在 detectBarcode 里用裁切做完了——那里只动识别图，不动录制画面。
+    // 这里只把对焦点移过去，**绝不改相机焦段**：用户要的是完整记录打包过程，
+    // 画面突然拉到 3 倍只剩一张面单，证据就没用了。
     let hasPayload = (observation.payloadStringValue?.isEmpty == false)
     trackBarcodeBox(observation.boundingBox)
 
     guard hasPayload else {
-      // 只放大、不出结果。下一帧条码变大了就能读出来。
-      // 读不出内容时把目标宽度放得更大：22% 往往还不足以解码，
-      // 这里要求条码至少占到画面的 45% 才停手。
-      focusAndZoom(on: observation.boundingBox, zoomUntilDecodable: true)
+      focusOnly(at: observation.boundingBox)
+      emitDiagnostics(box: observation.boundingBox, decoded: false)
       return
     }
 
@@ -695,11 +797,43 @@ final class RecorderController: NSObject {
     if code == lastCode, now.timeIntervalSince(lastCodeAt) < sameCodeCooldown { return }
     lastCode = code
     lastCodeAt = now
+    // 这一单已经读出来了，软件放大回到 1x 待命。
+    lastSoftwareZoom = 1
+    framesWithoutBarcode = 0
 
-    focusAndZoom(on: observation.boundingBox)
+    focusOnly(at: observation.boundingBox)
     emitDiagnostics(box: observation.boundingBox, decoded: true)
     DispatchQueue.main.async {
       self.eventSink?(["type": "scan", "raw": code, "source": "camera"])
+    }
+  }
+
+  /// 只把对焦点和测光点移到指定位置。
+  /// 不改焦段——那是用户用镜头预设按钮控制的事。
+  private func focusOnly(at boundingBox: CGRect) {
+    sessionQueue.async { [weak self] in
+      guard let self, let device = self.videoDevice else { return }
+      let cx = boundingBox.midX
+      let cy = 1 - boundingBox.midY
+      do {
+        try device.lockForConfiguration()
+        if device.isFocusPointOfInterestSupported {
+          device.focusPointOfInterest = CGPoint(x: cx, y: cy)
+          if device.isFocusModeSupported(.continuousAutoFocus) {
+            device.focusMode = .continuousAutoFocus
+          }
+        }
+        if device.isExposurePointOfInterestSupported {
+          device.exposurePointOfInterest = CGPoint(x: cx, y: cy)
+          // 开灯时光线突变，用连续曝光让画面自己跟上。
+          if device.isExposureModeSupported(.continuousAutoExposure) {
+            device.exposureMode = .continuousAutoExposure
+          }
+        }
+        device.unlockForConfiguration()
+      } catch {
+        NSLog("focusOnly failed: \(error)")
+      }
     }
   }
 
@@ -744,54 +878,6 @@ final class RecorderController: NSObject {
     lastBarcodeAt = Date()
     lastBarcodeBox = box
     framesWithoutBarcode = 0
-  }
-
-  /// 把对焦点移到条码中心；条码过小时按步进自动放大。判定规则见 RecordingMath。
-  /// 放大是为了让人和录下来的画面都看清面单细节（收件信息、重量、条码）。
-  ///
-  /// zoomUntilDecodable=true 表示这一帧检测到了条码但读不出内容，
-  /// 此时放宽放大条件：要一直放大到条码占满画面较大比例为止。
-  private func focusAndZoom(on boundingBox: CGRect, zoomUntilDecodable: Bool = false) {
-    sessionQueue.async { [weak self] in
-      guard let self, let device = self.videoDevice else { return }
-      let cx = boundingBox.midX
-      let cy = 1 - boundingBox.midY
-      do {
-        try device.lockForConfiguration()
-        // 只把对焦点挪到条码上，对焦模式保持 continuousAutoFocus。
-        if device.isFocusPointOfInterestSupported {
-          device.focusPointOfInterest = CGPoint(x: cx, y: cy)
-          if device.isFocusModeSupported(.continuousAutoFocus) {
-            device.focusMode = .continuousAutoFocus
-          }
-        }
-        if device.isExposurePointOfInterestSupported {
-          device.exposurePointOfInterest = CGPoint(x: cx, y: cy)
-          device.exposureMode = .continuousAutoExposure
-        }
-        device.unlockForConfiguration()
-      } catch {
-        NSLog("focusAndZoom focus failed: \(error)")
-      }
-
-      let target = RecordingMath.autoZoomTarget(
-        barcodeWidth: boundingBox.width,
-        currentZoom: device.videoZoomFactor,
-        deviceMaxZoom: device.maxAvailableVideoZoomFactor,
-        autoEnabled: self.autoZoomEnabled,
-        manualZoom: self.manualZoom,
-        requireDecodableSize: zoomUntilDecodable
-      )
-      if abs(target - device.videoZoomFactor) > 0.02 {
-        NSLog(
-          "zoom \(String(format: "%.2f", device.videoZoomFactor)) -> "
-            + "\(String(format: "%.2f", target)) "
-            + "(boxWidth \(String(format: "%.3f", boundingBox.width)), "
-            + "decodable \(zoomUntilDecodable))"
-        )
-        self.applyZoom(device, to: target)
-      }
-    }
   }
 
   /// 真正把变焦倍数下发到设备。

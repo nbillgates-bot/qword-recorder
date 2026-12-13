@@ -100,5 +100,12 @@ abstract interface class Recorder {
   /// 设置手电筒开关，返回实际生效的状态。
   Future<bool> setTorch(bool on);
 
+  /// 这台设备支持的焦段：ultraWide / wide / telephoto。
+  /// 界面据此决定显示哪几个预设按钮——没有长焦的机型不该给个按不动的按钮。
+  Future<List<String>> availableLenses();
+
+  /// 切换焦段。这是用户主动选择，会改变录制画面。
+  Future<bool> setLens(String lens);
+
   Future<void> dispose();
 }

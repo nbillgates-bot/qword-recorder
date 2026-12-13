@@ -68,6 +68,19 @@ class FakeRecorder implements Recorder {
     return on;
   }
 
+  /// 假实现固定给三档，测试和 UI 开发时能看到最全的界面。
+  String lens = 'wide';
+
+  @override
+  Future<List<String>> availableLenses() async =>
+      const ['ultraWide', 'wide', 'telephoto'];
+
+  @override
+  Future<bool> setLens(String value) async {
+    lens = value;
+    return true;
+  }
+
   /// 当前水印行。开录时写入，之后可由 updateWatermark 替换。
   List<String> watermarkLines = const [];
 

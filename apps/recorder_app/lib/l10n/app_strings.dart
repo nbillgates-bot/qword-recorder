@@ -59,6 +59,9 @@ final class AppStrings {
   String get recordModeLocked => '录制中不能切换模式';
   String get recordStop => '结束录制';
   String get recordTorch => '手电筒';
+  String get lensUltraWide => '超广角';
+  String get lensWide => '广角';
+  String get lensTelephoto => '长焦';
   String get recordStartNow => '开始录制';
   String get recordKeepAwakeHint => '录制中屏幕不会自动熄灭，来电会中止录制';
   String get recordAimAtLabel => '把面单对准镜头，识别到单号会自动开录';

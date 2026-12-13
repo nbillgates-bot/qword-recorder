@@ -87,7 +87,10 @@ class _StartAction extends StatelessWidget {
         child: InkWell(
           onTap: () => context.go(AppRoutes.recordWith(kind)),
           child: Padding(
-            padding: const EdgeInsets.all(AppSpacing.lg),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.lg,
+              vertical: AppSpacing.xl,
+            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisAlignment: MainAxisAlignment.center,
@@ -95,7 +98,7 @@ class _StartAction extends StatelessWidget {
                 // 图标和标题同一行：图标是引导，标题是主语，视线一次扫完。
                 Row(
                   children: [
-                    Icon(kind.icon, size: 30, color: fg),
+                    Icon(kind.icon, size: 36, color: fg),
                     const SizedBox(width: AppSpacing.sm),
                     Expanded(
                       child: Text(
@@ -103,6 +106,7 @@ class _StartAction extends StatelessWidget {
                         maxLines: 2,
                         style: AppTextStyles.title.copyWith(
                           color: fg,
+                          fontSize: 22,
                           fontWeight: FontWeight.w700,
                           height: 1.2,
                         ),

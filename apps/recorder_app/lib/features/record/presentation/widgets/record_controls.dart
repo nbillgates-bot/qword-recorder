@@ -21,6 +21,35 @@ class _RecordControlsState extends ConsumerState<RecordControls> {
   /// 手电筒状态只影响这一个按钮的图标，放页面局部即可。
   bool _torchOn = false;
 
+  /// 这台机器支持的焦段，进来时问一次平台层。
+  /// 空列表表示还没查到或平台不支持，此时不显示焦段按钮。
+  List<String> _lenses = const [];
+
+  /// 当前选中的焦段。
+  String _lens = 'wide';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadLenses();
+  }
+
+  Future<void> _loadLenses() async {
+    final list = await ref.read(recorderProvider).availableLenses();
+    if (!mounted) return;
+    setState(() {
+      _lenses = list;
+      // 默认选广角；没有广角就选第一个可用的。
+      _lens = list.contains('wide') ? 'wide' : (list.firstOrNull ?? 'wide');
+    });
+  }
+
+  Future<void> _selectLens(String lens) async {
+    final ok = await ref.read(recorderProvider).setLens(lens);
+    if (!mounted || !ok) return;
+    setState(() => _lens = lens);
+  }
+
   Future<void> _toggleTorch() async {
     final on = await ref.read(recorderProvider).toggleTorch();
     if (mounted) setState(() => _torchOn = on);
@@ -67,6 +96,28 @@ class _RecordControlsState extends ConsumerState<RecordControls> {
             ),
           ],
         ),
+        // 焦段预设：只显示这台机器真的有的镜头。
+        if (_lenses.length > 1) ...[
+          const SizedBox(height: AppSpacing.md),
+          Row(
+            children: [
+              for (final lens in _lenses) ...[
+                Expanded(
+                  child: _LensButton(
+                    label: switch (lens) {
+                      'ultraWide' => s.lensUltraWide,
+                      'telephoto' => s.lensTelephoto,
+                      _ => s.lensWide,
+                    },
+                    isActive: lens == _lens,
+                    onTap: () => _selectLens(lens),
+                  ),
+                ),
+                if (lens != _lenses.last) const SizedBox(width: AppSpacing.sm),
+              ],
+            ],
+          ),
+        ],
         if (st.isRecording) ...[
           const SizedBox(height: AppSpacing.md),
           RecButton(
@@ -179,8 +230,6 @@ class _ManualInputSheetState extends State<_ManualInputSheet> {
                       ),
                     ),
                   ),
-                  const SizedBox(width: AppSpacing.sm),
-                  RecButton(label: s.confirm, onPressed: _confirm),
                 ],
               ),
               const SizedBox(height: AppSpacing.lg),
@@ -192,6 +241,43 @@ class _ManualInputSheetState extends State<_ManualInputSheet> {
                 onPressed: _confirm,
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 焦段预设按钮。用户自己选镜头，这是唯一会改变录制画面的地方。
+class _LensButton extends StatelessWidget {
+  const _LensButton({
+    required this.label,
+    required this.isActive,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool isActive;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: AppDurations.fast,
+        padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+        decoration: BoxDecoration(
+          color: isActive ? c.brand : c.surfaceMuted,
+          borderRadius: AppRadius.mdAll,
+        ),
+        child: Text(
+          label,
+          textAlign: TextAlign.center,
+          style: AppTextStyles.label.copyWith(
+            color: isActive ? c.onBrand : c.textSecondary,
+            fontWeight: isActive ? FontWeight.w600 : FontWeight.w500,
           ),
         ),
       ),

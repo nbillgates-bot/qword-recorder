@@ -124,6 +124,23 @@ class PlatformRecorder implements Recorder {
   @override
   Future<bool> setTorch(bool on) => _torchCall('setTorch', {'on': on});
 
+  @override
+  Future<List<String>> availableLenses() async {
+    try {
+      final list = await RecorderChannels.method
+          .invokeMethod<List<dynamic>>('availableLenses');
+      return (list ?? const []).cast<String>();
+    } on PlatformException {
+      return const [];
+    } on MissingPluginException {
+      return const [];
+    }
+  }
+
+  @override
+  Future<bool> setLens(String lens) =>
+      _torchCall('setLens', {'lens': lens});
+
   Future<bool> _torchCall(String method, [Map<String, Object?>? args]) async {
     try {
       final on = await RecorderChannels.method.invokeMethod<bool>(method, args);
