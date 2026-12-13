@@ -268,24 +268,26 @@ final class RecorderController: NSObject {
   ///    普通广角镜头在近处根本合不了焦，识别率会低得离谱。
   /// 2. 连续自动对焦：面单会一直动，单次对焦锁定后就再也不管了。
   /// 优先选能自动切镜头的虚拟设备，它会在广角和超广角之间自己选。
+  /// 启动时用哪颗镜头。
+  ///
+  /// **必须用物理广角**，不能用三摄/双广角虚拟设备。原因是虚拟设备的
+  /// videoZoomFactor = 1.0 对应的是**最广的那颗（超广角）**，不是广角——
+  /// SDK 头文件 AVCaptureDevice.h 的 virtualDeviceSwitchOverVideoZoomFactors
+  /// 写得很明确：数组里每个值都是"切换到下一颗部件的 zoom 阈值"，
+  /// 也就是说 1.0 落在第一段，用的是第一颗（最短焦）镜头。
+  ///
+  /// 实际表现就是：一进录制页看到的是超广角视角（画面宽、物体小），
+  /// 点一下「广角」按钮切到物理广角镜头，视角才变正常、才识别得出来。
+  /// 用户反馈的"默认打开的角度不对、识别不出来"就是这个。
+  ///
+  /// 现在默认值和「广角」按钮选的是同一颗设备，两边视角完全一致。
   private static func pickDevice() -> AVCaptureDevice? {
-    let candidates: [AVCaptureDevice.DeviceType] = [
-      .builtInTripleCamera,   // 广角 + 超广角 + 长焦，自动切镜头，近处最好
-      .builtInDualWideCamera, // 广角 + 超广角，有自动微距
-      .builtInDualCamera,
-      .builtInWideAngleCamera,
-    ]
-    let discovery = AVCaptureDevice.DiscoverySession(
-      deviceTypes: candidates,
-      mediaType: .video,
-      position: .back
-    )
-    // DiscoverySession 返回顺序不保证按我们想要的优先级，这里自己挑。
-    for type in candidates {
-      if let d = discovery.devices.first(where: { $0.deviceType == type }) { return d }
+    if let wide = AVCaptureDevice.default(
+      .builtInWideAngleCamera, for: .video, position: .back
+    ) {
+      return wide
     }
-    return AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
-      ?? AVCaptureDevice.default(for: .video)
+    return AVCaptureDevice.default(for: .video)
   }
 
   /// 把预览和录制的画面转正。
@@ -443,25 +445,25 @@ final class RecorderController: NSObject {
 
   /// 这台设备支持哪些焦段。
   ///
-  /// **只提供广角**。超广角和长焦在真实打包场景里是有害的，不是调参能解决的：
-  ///
-  /// - 超广角（0.5x）：所有东西在画面里缩小一半，条码像素直接减半。
-  ///   1080p 下远处的条码只剩几十像素，识别率必然崩。软件裁切放大不会增加像素，
-  ///   只是把小图拉大，解决不了。真机截图里"超广角基本识别不出"就是这个原因。
-  ///
-  /// - 长焦：最近对焦距离通常 50–100cm，而手持拍面单只有 30cm 左右，
-  ///   物理上合不上焦，画面发软，Vision 连条码框都检测不到。
-  ///   真机截图里"面单占半个画面、肉眼可读、却连续 87 帧无框"就是这个现象。
-  ///   另外它的视角太窄，打包过程会被裁掉大半，作为证据也不合格。
-  ///
-  /// 需要放大看时用双指捏合，那是在广角上做数码变焦，对焦距离不受影响。
+  /// 不同 iPhone 镜头配置差异很大：SE 和标准版只有广角，Pro 才有超广角和长焦。
+  /// 界面按这个结果决定显示哪几个预设按钮，不支持的直接不显示，
+  /// 而不是给一个按下去没反应的按钮。
   private static func availableLenses() -> [String] {
     let discovery = AVCaptureDevice.DiscoverySession(
-      deviceTypes: [.builtInWideAngleCamera],
+      deviceTypes: [
+        .builtInUltraWideCamera,
+        .builtInWideAngleCamera,
+        .builtInTelephotoCamera,
+      ],
       mediaType: .video,
       position: .back
     )
-    return discovery.devices.isEmpty ? [] : ["wide"]
+    let types = Set(discovery.devices.map { $0.deviceType })
+    var result: [String] = []
+    if types.contains(.builtInUltraWideCamera) { result.append("ultraWide") }
+    if types.contains(.builtInWideAngleCamera) { result.append("wide") }
+    if types.contains(.builtInTelephotoCamera) { result.append("telephoto") }
+    return result
   }
 
   /// 切换焦段。这是用户主动选择，**会**改变录制画面。

@@ -40,9 +40,10 @@ class _RecordControlsState extends ConsumerState<RecordControls> {
   Future<void> _loadLenses() async {
     final list = await ref.read(recorderProvider).availableLenses();
     if (!mounted) return;
+    // 原生侧启动时用的就是物理广角（和「广角」按钮同一颗设备），
+    // 所以这里选中广角只是把 UI 状态对齐，不需要再调一次 setLens。
     setState(() {
       _lenses = list;
-      // 默认选广角；没有广角就选第一个可用的。
       _lens = list.contains('wide') ? 'wide' : (list.firstOrNull ?? 'wide');
     });
   }
