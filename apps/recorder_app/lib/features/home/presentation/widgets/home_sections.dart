@@ -87,30 +87,35 @@ class _StartAction extends StatelessWidget {
         child: InkWell(
           onTap: () => context.go(AppRoutes.recordWith(kind)),
           child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.lg,
-              vertical: AppSpacing.xl,
-            ),
+            padding: const EdgeInsets.all(AppSpacing.lg),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(kind.icon, size: 32, color: fg),
-                const SizedBox(height: AppSpacing.md),
-                Text(
-                  label,
-                  // 「开始发货打包录像」在窄屏上可能换行，允许两行但不截断。
-                  maxLines: 2,
-                  style: AppTextStyles.title.copyWith(
-                    color: fg,
-                    fontWeight: FontWeight.w700,
-                  ),
+                // 图标和标题同一行：图标是引导，标题是主语，视线一次扫完。
+                Row(
+                  children: [
+                    Icon(kind.icon, size: 30, color: fg),
+                    const SizedBox(width: AppSpacing.sm),
+                    Expanded(
+                      child: Text(
+                        label,
+                        maxLines: 2,
+                        style: AppTextStyles.title.copyWith(
+                          color: fg,
+                          fontWeight: FontWeight.w700,
+                          height: 1.2,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: AppSpacing.xs),
+                const SizedBox(height: AppSpacing.sm),
                 Text(
                   hint,
-                  style: AppTextStyles.caption.copyWith(
-                    color: fg.withValues(alpha: 0.82),
+                  style: AppTextStyles.body.copyWith(
+                    color: fg.withValues(alpha: 0.9),
+                    height: 1.35,
                   ),
                 ),
               ],

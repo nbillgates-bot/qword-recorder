@@ -28,8 +28,8 @@ final class AppStrings {
   String get summaryReturn => '退';
   String get startShipment => '开始发货打包录像';
   String get startReturn => '开始退货拆包录像';
-  String get startShipmentHint => '进入后立即开录，面单自动识别';
-  String get startReturnHint => '拆包验货，同样自动开录';
+  String get startShipmentHint => '面单一扫自动开录，打包全程留证，售后纠纷调得出';
+  String get startReturnHint => '拆包验货全程录像，商品状态有据可查，退货不再扯皮';
   String get recentRecordings => '最近录像';
   String get viewAll => '查看全部';
   String get storageTitle => '本机存储';
@@ -61,6 +61,7 @@ final class AppStrings {
   String get recordTorch => '手电筒';
   String get recordStartNow => '开始录制';
   String get recordKeepAwakeHint => '录制中屏幕不会自动熄灭，来电会中止录制';
+  String get recordAimAtLabel => '把面单对准镜头，识别到单号会自动开录';
   String get recordSimulateScan => '模拟扫码';
   String get recordManualInput => '手动输入单号';
   String get recordManualInputHint => '输入或扫描单号，回车即开录';

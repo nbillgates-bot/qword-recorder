@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreImage
 import CryptoKit
 import Flutter
 import UIKit
@@ -67,6 +68,36 @@ final class RecorderController: NSObject {
 
   /// 最近一次检测到的条码框（不论是否读出内容）。
   private var lastBarcodeBox: CGRect?
+
+  /// 实测能识别到条码的方向。用于后续帧优先尝试，省掉一次无用调用。
+  private var workingOrientation: CGImagePropertyOrientation = .up
+
+  /// 连续多少帧连条码框都没检测到。用于触发“主动扫视”放大。
+  private var framesWithoutBarcode = 0
+
+  /// 连条码框都找不到时，主动放大扫一遍。
+  /// 条码小到 Vision 连框都检测不出来时，不这么做就又回到死循环：
+  /// 太小 → 检测不到 → 不放大 → 一直太小。
+  private func scanByZoomingIfNeeded() {
+    guard autoZoomEnabled, manualZoom == nil else { return }
+    guard !isRecording || true else { return }
+    framesWithoutBarcode += 1
+    // 大约每 1 秒（4 帧分析一次 × 8）触发一次。
+    guard framesWithoutBarcode % 8 == 0 else { return }
+    sessionQueue.async { [weak self] in
+      guard let self, let device = self.videoDevice else { return }
+      let current = device.videoZoomFactor
+      let cap = min(device.maxAvailableVideoZoomFactor, RecordingMath.maxAutoZoom)
+      // 逐级放大：1x → 1.5x → 2.2x → 3x，到头后回到 1x 重新扫。
+      let next: CGFloat
+      if current < 1.4 { next = 1.5 }
+      else if current < 2.0 { next = 2.2 }
+      else if current < 2.8 { next = cap }
+      else { next = 1 }
+      NSLog("scan zoom \(String(format: "%.2f", current)) -> \(String(format: "%.2f", next)) (no barcode \(self.framesWithoutBarcode) frames)")
+      self.applyZoom(device, to: next)
+    }
+  }
 
   /// 自上次主动对焦以来过了多少帧。每隔一段时间重新对一次画面中心。
   private var framesSinceFocus = 0
@@ -561,13 +592,65 @@ final class RecorderController: NSObject {
 
   // MARK: - Barcode
 
+  /// 识别条码。
+  ///
+  /// 这里不假定视频缓冲区朝哪个方向。AVCaptureConnection 的旋转在不同机型、
+  /// 不同 iOS 版本上是否真的应用到输出缓冲区并不一致；方向猜错时 Vision 看到的
+  /// 是一张转了 90° 的图，条码几乎检测不到，表现就是“完全没反应”。
+  /// 与其赌一个方向，不如两个方向都试：竖向解析一次，转 90° 再解析一次，
+  /// 哪个出结果用哪个。多一次 Vision 调用的开销远小于识别不到。
   private func detectBarcode(in pixelBuffer: CVPixelBuffer) {
+    guard let first = runBarcodeDetection(pixelBuffer, orientation: .up) else {
+      return
+    }
+    if let obs = first.observation {
+      handle(result: obs)
+      return
+    }
+    // .up 没检测到：换 .right 再试一次（缓冲区仍是横屏的情况）。
+    guard let second = runBarcodeDetection(pixelBuffer, orientation: .right) else {
+      if let box = first.box { trackBarcodeBox(box) }
+      return
+    }
+    if let obs = second.observation {
+      // 记录实际生效的方向，后续帧先用它，省一次无用调用。
+      workingOrientation = .right
+      handle(result: obs)
+    } else if let box = second.box ?? first.box {
+      // 两个方向都没解出内容，但至少拿到了条码框：用它去放大。
+      trackBarcodeBox(box)
+      focusAndZoom(on: box, zoomUntilDecodable: true)
+      emitDiagnostics(box: box, decoded: false)
+    } else {
+      // 连框都检测不到。这种情况最容易“看起来完全没反应”，
+      // 必须让界面显示出来，否则用户只能猜。
+      scanByZoomingIfNeeded()
+      emitDiagnostics(box: nil, decoded: false)
+    }
+  }
+
+  /// 跑一次检测，返回「解出内容的观察结果」或「仅检测到的框」。
+  private func runBarcodeDetection(
+    _ pixelBuffer: CVPixelBuffer,
+    orientation: CGImagePropertyOrientation
+  ) -> (observation: VNBarcodeObservation?, box: CGRect?)? {
     let request = makeBarcodeRequest()
-    // 旋转已经在 AVCaptureConnection 上设好了，缓冲区出来就是竖向的，
-    // 这里按正常方向解析，再传 .right 会把画面转错、条码也就识别不到。
-    let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up, options: [:])
-    try? handler.perform([request])
-    handle(result: request.results?.first)
+    let handler = VNImageRequestHandler(
+      cvPixelBuffer: pixelBuffer, orientation: orientation, options: [:]
+    )
+    guard (try? handler.perform([request])) != nil else { return nil }
+    let results = request.results ?? []
+    // 优先挑读得出内容的那一个。
+    if let withPayload = results.first(where: {
+      $0.payloadStringValue?.isEmpty == false
+    }) {
+      return (withPayload, withPayload.boundingBox)
+    }
+    // 读不出内容也没关系，位置仍然有用——用它去放大。
+    if let any = results.first {
+      return (nil, any.boundingBox)
+    }
+    return (nil, nil)
   }
 
   private func detectBarcode(in cgImage: CGImage) {
@@ -614,23 +697,44 @@ final class RecorderController: NSObject {
     lastCodeAt = now
 
     focusAndZoom(on: observation.boundingBox)
-
-    if debugOverlay {
-      let zoom = currentZoom()
-      let f = RecordingMath.flipVertically(observation.boundingBox)
-      DispatchQueue.main.async {
-        self.eventSink?([
-          "type": "barcodeBox",
-          "left": f.left,
-          "top": f.top,
-          "right": f.right,
-          "bottom": f.bottom,
-          "zoom": Double(zoom),
-        ])
-      }
-    }
+    emitDiagnostics(box: observation.boundingBox, decoded: true)
     DispatchQueue.main.async {
       self.eventSink?(["type": "scan", "raw": code, "source": "camera"])
+    }
+  }
+
+  /// 把识别过程的中间状态发给 Dart 侧，录制页会画在屏幕角落。
+  ///
+  /// 为什么要发：模拟器没有摄像头，识别/对焦/变焦这些在本机一行都跑不到，
+  /// 只能靠真机截图定位问题。把这些数字显示出来，一眼就能看出是
+  /// “没检测到框”“检测到了没放大”还是“放大了读不出”。
+  private func emitDiagnostics(box: CGRect?, decoded: Bool) {
+    // 每一项都先落成显式类型，再组字典。
+    // 直接在字典字面量里混写 Optional 解包和三目表达式，
+    // Swift 的类型推断会退化到编译超时（实测会报 type-check 超时）。
+    let left: Double = box.map { RecordingMath.flipVertically($0).left } ?? 0
+    let top: Double = box.map { RecordingMath.flipVertically($0).top } ?? 0
+    let right: Double = box.map { RecordingMath.flipVertically($0).right } ?? 0
+    let bottom: Double = box.map { RecordingMath.flipVertically($0).bottom } ?? 0
+    let zoom: Double = Double(currentZoom())
+    let boxWidth: Double = Double(box?.width ?? 0)
+    let orientation: String = (workingOrientation == .up) ? "up" : "right"
+    let framesWithout: Int = framesWithoutBarcode
+
+    let payload: [String: Any] = [
+      "type": "barcodeBox",
+      "left": left,
+      "top": top,
+      "right": right,
+      "bottom": bottom,
+      "zoom": zoom,
+      "boxWidth": boxWidth,
+      "decoded": decoded,
+      "orientation": orientation,
+      "framesWithout": framesWithout,
+    ]
+    DispatchQueue.main.async {
+      self.eventSink?(payload)
     }
   }
 
@@ -639,6 +743,7 @@ final class RecorderController: NSObject {
   private func trackBarcodeBox(_ box: CGRect) {
     lastBarcodeAt = Date()
     lastBarcodeBox = box
+    framesWithoutBarcode = 0
   }
 
   /// 把对焦点移到条码中心；条码过小时按步进自动放大。判定规则见 RecordingMath。

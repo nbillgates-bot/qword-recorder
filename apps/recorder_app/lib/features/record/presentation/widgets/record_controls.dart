@@ -116,6 +116,18 @@ class _ManualInputSheetState extends State<_ManualInputSheet> {
     Navigator.of(context).pop(raw);
   }
 
+  /// 用摄像头扫码。
+  ///
+  /// 不再单开一个扫码页：录制页本身就是一个实时扫码器，再开一个会跟主相机
+  /// 抢同一个 AVCaptureSession，两边都拿不到画面。
+  /// 这里只负责收起面板让出画面，用户对准面单即可自动识别开录。
+  void _scanWithDevice(BuildContext context) {
+    Navigator.of(context).pop();
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(context.s.recordAimAtLabel)));
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = context.s;
@@ -142,14 +154,34 @@ class _ManualInputSheetState extends State<_ManualInputSheet> {
                 style: AppTextStyles.caption.copyWith(color: c.textSecondary),
               ),
               const SizedBox(height: AppSpacing.md),
-              TextField(
-                controller: _controller,
-                focusNode: _focusNode,
-                autofocus: true,
-                textInputAction: TextInputAction.done,
-                onSubmitted: (_) => _confirm(),
-                style: AppTextStyles.mono.copyWith(color: c.textPrimary),
-                decoration: InputDecoration(hintText: s.recordManualInputHint),
+              // 扫码按钮贴在输入框右侧：扫码枪和手动输入是同一个入口的两种填法，
+              // 放一起用户一眼就知道这里既能打也能扫。
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _controller,
+                      focusNode: _focusNode,
+                      autofocus: true,
+                      textInputAction: TextInputAction.done,
+                      onSubmitted: (_) => _confirm(),
+                      style: AppTextStyles.mono.copyWith(color: c.textPrimary),
+                      decoration: InputDecoration(
+                        hintText: s.recordManualInputHint,
+                        suffixIcon: IconButton(
+                          tooltip: s.scanTooltip,
+                          onPressed: () => _scanWithDevice(context),
+                          icon: Icon(
+                            Icons.qr_code_scanner_rounded,
+                            color: c.brand,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  RecButton(label: s.confirm, onPressed: _confirm),
+                ],
               ),
               const SizedBox(height: AppSpacing.lg),
               RecButton(

@@ -169,17 +169,59 @@ class _DebugOverlay extends ConsumerWidget {
               alignment: Alignment.topRight,
               child: Padding(
                 padding: const EdgeInsets.all(AppSpacing.sm),
-                child: Text(
-                  'zoom ${box.zoom.toStringAsFixed(1)}x',
-                  style: AppTextStyles.caption.copyWith(
-                    color: context.colors.onPreview,
-                  ),
-                ),
+                child: _Diagnostics(box: box),
               ),
             ),
           ),
         );
       },
+    );
+  }
+}
+
+/// 识别诊断条。模拟器没有摄像头，只能靠真机截图定位问题，
+/// 把判断所需的关键数字直接画在屏幕上。
+class _Diagnostics extends StatelessWidget {
+  const _Diagnostics({required this.box});
+
+  final BarcodeBox box;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final detected = box.boxWidth > 0;
+    final lines = [
+      detected
+          ? '框 ${(box.boxWidth * 100).toStringAsFixed(0)}%  ${box.decoded ? "已解码" : "未解码"}'
+          : '未检测到条码',
+      '变焦 ${box.zoom.toStringAsFixed(2)}x  方向 ${box.orientation}',
+      if (!detected) '连续 ${box.framesWithout} 帧无框',
+    ];
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: c.preview.withValues(alpha: 0.55),
+        borderRadius: AppRadius.smAll,
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.sm,
+          vertical: AppSpacing.xs,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final l in lines)
+              Text(
+                l,
+                style: AppTextStyles.caption.copyWith(
+                  color: detected ? c.success : c.warning,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }

@@ -62,11 +62,15 @@ class PlatformRecorder implements Recorder {
           if (status != null) _emit(RecorderState(status: status));
         case 'barcodeBox':
           _barcodes.add(BarcodeBox(
-            left: (event['left'] as num).toDouble(),
-            top: (event['top'] as num).toDouble(),
-            right: (event['right'] as num).toDouble(),
-            bottom: (event['bottom'] as num).toDouble(),
+            left: (event['left'] as num?)?.toDouble() ?? 0,
+            top: (event['top'] as num?)?.toDouble() ?? 0,
+            right: (event['right'] as num?)?.toDouble() ?? 0,
+            bottom: (event['bottom'] as num?)?.toDouble() ?? 0,
             zoom: (event['zoom'] as num?)?.toDouble() ?? 1,
+            boxWidth: (event['boxWidth'] as num?)?.toDouble() ?? 0,
+            decoded: event['decoded'] == true,
+            orientation: event['orientation'] as String? ?? '',
+            framesWithout: (event['framesWithout'] as num?)?.toInt() ?? 0,
           ));
       }
     }, onError: (Object e) => _emit(
@@ -199,6 +203,10 @@ final class BarcodeBox {
     required this.right,
     required this.bottom,
     required this.zoom,
+    this.boxWidth = 0,
+    this.decoded = false,
+    this.orientation = '',
+    this.framesWithout = 0,
   });
 
   final double left;
@@ -206,6 +214,19 @@ final class BarcodeBox {
   final double right;
   final double bottom;
   final double zoom;
+
+  /// 检测框宽度（归一化到 0~1），未检测到时为 0。
+  /// 显示它就能判断放大是否生效：放大后这个值应该变大。
+  final double boxWidth;
+
+  /// 这一帧是否真的读出了单号。
+  final bool decoded;
+
+  /// 实际能识别到条码的解析方向（up / right），用于确认旋转是否正确。
+  final String orientation;
+
+  /// 连续多少帧连条码框都没检测到。
+  final int framesWithout;
 
   double get width => right - left;
   double get height => bottom - top;
