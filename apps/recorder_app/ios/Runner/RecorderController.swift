@@ -322,14 +322,36 @@ final class RecorderController: NSObject {
   /// CI 的 Xcode 26 才编译 iOS 17 那条路径。
   private func updateVideoRotation() {
     guard let connection = videoOutput.connection(with: .video) else { return }
+    setPortraitRotation(on: connection)
+  }
+
+  /// 把连接设成竖屏。
+  ///
+  /// 角度要按前后摄像头分开选，这是关键：
+  /// - **后置**传感器按横屏正向出图，竖屏需要顺时针转 90°。
+  /// - **前置**传感器是反装的（相当于把后置旋转了 180°），竖屏需要转 270°。
+  ///
+  /// 原来只试 90 一个值，翻转后前置拿到的是 90°，等于转反了方向，
+  /// 画面就整个歪了 90 度。现在按位置取对应的角度，取不到再回退到另一个。
+  private func setPortraitRotation(on connection: AVCaptureConnection) {
+    let isFront = videoDevice?.position == .front
+    // 前置 270、后置 90；各自的另一个值作为回退。
+    let candidates: [CGFloat] = isFront ? [270, 90, 0] : [90, 270, 0]
+
     #if compiler(>=5.9)
       if #available(iOS 17.0, *) {
-        if connection.isVideoRotationAngleSupported(90) {
-          connection.videoRotationAngle = 90
+        for angle in candidates
+        where connection.isVideoRotationAngleSupported(angle) {
+          connection.videoRotationAngle = angle
+          NSLog(
+            "videoRotationAngle -> \(angle) (\(isFront ? "front" : "back"))"
+          )
+          return
         }
         return
       }
     #endif
+    // iOS 17 之前没有角度 API，.portrait 由系统按传感器位置自动处理。
     if connection.isVideoOrientationSupported {
       connection.videoOrientation = .portrait
     }
@@ -1267,13 +1289,35 @@ extension RecorderController: AVCaptureVideoDataOutputSampleBufferDelegate {
     let lines = RecordingMath.watermarkLines(
       now: now, businessLines: watermarkLines, formatter: timeFormatter
     )
-    let fontSize = size.height * 0.024
-    // monospacedDigitSystemFont：等宽的是数字，汉字和字母仍是系统正文字体。
-    // 时间每秒都在变，等宽数字能避免整行左右抖动；但纯等宽字体（monospacedSystemFont）
-    // 会把中文也拉成方头方脑的样子，看着像终端输出，不适合给客户看。
+    // 字号按「和预览里那一层看起来一样大」换算。
+    // 预览层用的是 AppTextStyles.caption 的 12pt，铺在 390pt 宽的屏幕上，
+    // 而这一帧是 1080x1920——12 / 390 * 1920 ≈ 59 分之一，取 0.0172。
+    // 之前写 0.024，成片里的字比屏幕上看到的大了一圈，两条对照着看很割裂。
+    let fontSize = size.height * 0.0172
+    // 字体也要和预览层一致：AppTextStyles.mono 是系统字体 + 等宽数字
+    // （fontFeatures: tabularFigures）。对应到 UIKit 就是给系统字体打开
+    // 等宽数字特性——数字每秒跳动时不会左右抖，汉字又保持正常字形。
+    let base = UIFont.systemFont(ofSize: fontSize, weight: .medium)
+    let font: UIFont
+    if let descriptor = base.fontDescriptor.withDesign(.default) {
+      font = UIFont(
+        descriptor: descriptor.addingAttributes([
+          .featureSettings: [
+            [
+              UIFontDescriptor.FeatureKey.type: kNumberSpacingType,
+              UIFontDescriptor.FeatureKey.selector: kMonospacedNumbersSelector,
+            ],
+          ],
+        ]),
+        size: fontSize
+      )
+    } else {
+      font = base
+    }
     let attrs: [NSAttributedString.Key: Any] = [
-      .font: UIFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .medium),
+      .font: font,
       .foregroundColor: UIColor.white,
+      .kern: fontSize * 0.02,
     ]
     // 加一圈描边，浅色面单上白字才不会糊成一片。
     let shadow = NSShadow()
@@ -1294,13 +1338,16 @@ extension RecorderController: AVCaptureVideoDataOutputSampleBufferDelegate {
 
     // 画在左下角：和预览里给用户看的那份位置一致，成片和屏幕所见相同。
     // 录制页本身就在这块画面的上方压了状态角标，水印放下面不会撞在一起。
+    //
+    // 边距也按预览层的比例来：预览用的是 AppSpacing.md = 12pt，正好等于
+    // 字号（12pt），所以这里直接取一个 fontSize 的边距，两边视觉一致。
     var lineAttrs = attrs
     lineAttrs[.shadow] = shadow
     let rendered = lines.map { NSAttributedString(string: $0, attributes: lineAttrs) }
-    let lineGap = fontSize * 0.42
+    let lineGap = fontSize * 0.4
     let blockHeight = rendered.reduce(0.0) { $0 + $1.size().height + lineGap } - lineGap
-    let marginX = size.width * 0.035
-    let marginY = size.height * 0.045
+    let marginX = fontSize
+    let marginY = fontSize
 
     let image = renderer.image { _ in
       var y = size.height - marginY - blockHeight
