@@ -69,8 +69,17 @@ final class RecorderController: NSObject {
   /// 最近一次检测到的条码框（不论是否读出内容）。
   private var lastBarcodeBox: CGRect?
 
-  /// 实测能识别到条码的方向。用于后续帧优先尝试，省掉一次无用调用。
-  private var workingOrientation: CGImagePropertyOrientation = .up
+  /// 送给 Vision 的图像方向。
+  ///
+  /// 固定为 .up，不再靠"哪个方向碰巧识别成功"去猜。原因是猜错的代价极大：
+  /// 缓冲区本身已经是竖屏正向（水印直接画进这块内存，字是正的，说明它就是正的），
+  /// 一旦某次用 .right 碰巧出了结果就把方向钉死，之后每一帧都把正向图当成
+  /// 转了 90° 的图交给 Vision —— 横条码被再次旋转，检测率骤降，
+  /// 而且返回的坐标是旋转后坐标系的，画出来的框会落在完全错误的位置。
+  ///
+  /// 如果将来某台设备上又出现识别不出，先看诊断里的"框"百分比是不是合理，
+  /// 不要再用"两个方向都试"的办法绕过。
+  private let analysisOrientation: CGImagePropertyOrientation = .up
 
   /// 连续多少帧连条码框都没检测到。用于触发软件放大重试。
   private var framesWithoutBarcode = 0
@@ -724,30 +733,31 @@ final class RecorderController: NSObject {
 
   /// 识别条码。
   ///
-  /// 这里不假定视频缓冲区朝哪个方向。AVCaptureConnection 的旋转在不同机型、
-  /// 不同 iOS 版本上是否真的应用到输出缓冲区并不一致；方向猜错时 Vision 看到的
-  /// 是一张转了 90° 的图，条码几乎检测不到，表现就是“完全没反应”。
-  /// 与其赌一个方向，不如两个方向都试：竖向解析一次，转 90° 再解析一次，
-  /// 哪个出结果用哪个。多一次 Vision 调用的开销远小于识别不到。
+  /// 只用一个固定方向（.up）。之前"两个方向都试、哪个出结果用哪个"的做法
+  /// 会在碰巧识别成功时把方向钉死到错的那一个，之后每一帧都在错误的坐标系里
+  /// 检测，表现为：条码肉眼清晰可读却一直"未解码"，且橙框画在完全无关的位置。
+  /// 从真机截图确认：水印文字是正的，说明缓冲区本来就是竖屏正向，.up 才对。
   private func detectBarcode(in pixelBuffer: CVPixelBuffer) {
-    // 第一轮：整幅画面，当前已知方向。绝大多数情况在这一步就出结果。
-    if let r = runBarcodeDetection(pixelBuffer, orientation: workingOrientation),
+    // 第一轮：整幅画面。绝大多数情况在这一步就出结果。
+    if let r = runBarcodeDetection(pixelBuffer, orientation: .up),
        let obs = r.observation {
-      handle(result: obs)
-      return
-    }
-    // 第二轮：换另一个方向试一次（缓冲区朝向不确定时用）。
-    let alt: CGImagePropertyOrientation = workingOrientation == .up ? .right : .up
-    if let r = runBarcodeDetection(pixelBuffer, orientation: alt),
-       let obs = r.observation {
-      workingOrientation = alt
       handle(result: obs)
       return
     }
 
-    // 到这里两种方向都没读出整幅画面里的条码。
-    // 面单可能在任何位置、也可能太小，所以按分块逐块放大扫。
-    // 这是解决“必须把手机贴到面单跟前”的核心：不是等它变大，而是主动去找。
+    // 整幅画面没读出内容，但可能已经检测到框了——位置仍然有用，先记下来。
+    if let r = runBarcodeDetection(pixelBuffer, orientation: .up),
+       let box = r.box {
+      trackBarcodeBox(box)
+      // 框存在但读不出内容：围绕这个框裁一块放大再试一次。
+      // 面单在画面哪个位置都能跟过去，不用把手机贴上去。
+      if let s = tryCropAround(pixelBuffer, box: box) {
+        handle(result: s.observation)
+        return
+      }
+    }
+
+    // 连框都没有：面单可能在任何位置、也可能太小，按分块逐块放大扫。
     framesWithoutBarcode += 1
     if framesWithoutBarcode % 2 == 0 {
       if let hit = scanTiles(pixelBuffer) {
@@ -756,6 +766,20 @@ final class RecorderController: NSObject {
       }
     }
     emitDiagnostics(box: lastBarcodeBox, decoded: false)
+  }
+
+  /// 在已知条码框周围裁一块放大再识别。
+  /// 只要 Vision 能给出框，哪怕解不出内容，就说明位置对了，值得再放大一次。
+  private func tryCropAround(
+    _ pixelBuffer: CVPixelBuffer,
+    box: CGRect
+  ) -> (observation: VNBarcodeObservation, box: CGRect)? {
+    let crop = cropAround(box)
+    lastSoftwareZoom = 1 / max(crop.width, 0.01)
+    guard let r = runBarcodeDetection(
+      pixelBuffer, orientation: .up, crop: crop
+    ), let obs = r.observation else { return nil }
+    return (obs, r.box ?? box)
   }
 
   /// 分块扫描：把画面切成 3x3，每块单独放大后识别。
@@ -782,7 +806,7 @@ final class RecorderController: NSObject {
       let crop = CGRect(x: x, y: y, width: w, height: h)
       lastSoftwareZoom = 1 / w
       if let r = runBarcodeDetection(
-        pixelBuffer, orientation: workingOrientation, crop: crop
+        pixelBuffer, orientation: analysisOrientation, crop: crop
       ), let box = r.box {
         trackBarcodeBox(box)
         if let obs = r.observation { return obs }
@@ -999,7 +1023,7 @@ final class RecorderController: NSObject {
     let bottom: Double = box.map { RecordingMath.flipVertically($0).bottom } ?? 0
     let zoom: Double = Double(currentZoom())
     let boxWidth: Double = Double(box?.width ?? 0)
-    let orientation: String = (workingOrientation == .up) ? "up" : "right"
+    let orientation: String = "up"
     let framesWithout: Int = framesWithoutBarcode
 
     let payload: [String: Any] = [
