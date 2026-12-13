@@ -22,7 +22,10 @@ class _RecordControlsState extends ConsumerState<RecordControls> {
   bool _torchOn = false;
 
   /// 这台机器支持的焦段，进来时问一次平台层。
-  /// 空列表表示还没查到或平台不支持，此时不显示焦段按钮。
+  ///
+  /// 平台层目前固定只返回广角（超广角/长焦对识别面单有害，理由见原生侧注释），
+  /// 所以这个列表长度是 1，下面的焦段按钮行不会显示。
+  /// 保留这套代码是为了以后换机型或调整策略时能直接启用。
   List<String> _lenses = const [];
 
   /// 当前选中的焦段。

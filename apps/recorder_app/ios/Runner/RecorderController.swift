@@ -443,25 +443,25 @@ final class RecorderController: NSObject {
 
   /// 这台设备支持哪些焦段。
   ///
-  /// 不同 iPhone 镜头配置差异很大：SE 和标准版只有广角，Pro 才有超广角和长焦。
-  /// 界面按这个结果决定显示哪几个预设按钮，不支持的直接不显示，
-  /// 而不是给一个按下去没反应的按钮。
+  /// **只提供广角**。超广角和长焦在真实打包场景里是有害的，不是调参能解决的：
+  ///
+  /// - 超广角（0.5x）：所有东西在画面里缩小一半，条码像素直接减半。
+  ///   1080p 下远处的条码只剩几十像素，识别率必然崩。软件裁切放大不会增加像素，
+  ///   只是把小图拉大，解决不了。真机截图里"超广角基本识别不出"就是这个原因。
+  ///
+  /// - 长焦：最近对焦距离通常 50–100cm，而手持拍面单只有 30cm 左右，
+  ///   物理上合不上焦，画面发软，Vision 连条码框都检测不到。
+  ///   真机截图里"面单占半个画面、肉眼可读、却连续 87 帧无框"就是这个现象。
+  ///   另外它的视角太窄，打包过程会被裁掉大半，作为证据也不合格。
+  ///
+  /// 需要放大看时用双指捏合，那是在广角上做数码变焦，对焦距离不受影响。
   private static func availableLenses() -> [String] {
     let discovery = AVCaptureDevice.DiscoverySession(
-      deviceTypes: [
-        .builtInUltraWideCamera,
-        .builtInWideAngleCamera,
-        .builtInTelephotoCamera,
-      ],
+      deviceTypes: [.builtInWideAngleCamera],
       mediaType: .video,
       position: .back
     )
-    let types = Set(discovery.devices.map { $0.deviceType })
-    var result: [String] = []
-    if types.contains(.builtInUltraWideCamera) { result.append("ultraWide") }
-    if types.contains(.builtInWideAngleCamera) { result.append("wide") }
-    if types.contains(.builtInTelephotoCamera) { result.append("telephoto") }
-    return result
+    return discovery.devices.isEmpty ? [] : ["wide"]
   }
 
   /// 切换焦段。这是用户主动选择，**会**改变录制画面。
