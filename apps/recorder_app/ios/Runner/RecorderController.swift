@@ -63,6 +63,12 @@ final class RecorderController: NSObject {
   /// 每帧复用，CIContext 创建开销大，逐帧 new 会拖垮帧率。
   private static let ciContext = CIContext(options: [.cacheIntermediates: false])
 
+  /// 写进视频文件的长边像素。由设置页的 720P/1080P 决定，开录时设置。
+  ///
+  /// 采集用 4K（为了远处条码有足够像素可解），但落盘不必是 4K：
+  /// 4K 一分钟约 350MB，仓库连录几小时就撑爆手机。
+  private var recordLongEdge: Double = 1920
+
   /// 手电筒当前状态，供 Dart 侧查询。
   private var torchOn = false
 
@@ -147,6 +153,9 @@ final class RecorderController: NSObject {
       startRecording(
         trackingNo: args["trackingNo"] as? String ?? "",
         lines: args["watermarkLines"] as? [String] ?? [],
+        // 设置页的 720P/1080P 之前发到原生侧就被丢掉了，Swift 一次都没读过，
+        // 这个开关一直是摆设。现在接上：它只决定落盘长边。
+        quality: args["quality"] as? String ?? "p1080",
         result: result
       )
     case "stopRecording":
@@ -222,11 +231,21 @@ final class RecorderController: NSObject {
         return
       }
       self.session.beginConfiguration()
-      // 用 1080p 而不是 720p：录制和识别共用同一份帧，720p 只有 92 万像素，
-      // 摄像头离面单较远时条码在画面里只有几十像素宽，软件放大也补不回来
-      // ——没有原始像素可放大。1080p 让条码的有效像素直接翻倍。
-      // 代价是编码负载上升约 2.25 倍，但这是识别远处面单的必要代价。
-      self.session.sessionPreset = .hd1920x1080
+      // 用 4K 采集：条码识别失败的根因是**像素不够**，不是放大倍数不够。
+      //
+      // 远处的面单在 1080p 画面里只有 100 来像素宽，Code128 编码一个 15 位单号
+      // 需要约 150 个模块，等于不足 1 像素/模块，而解码至少要 2~3 像素/模块。
+      // 软件裁切放大不会凭空增加像素，只是把小图拉糊，所以之前怎么调参数都没用。
+      // 4K 的像素数是 1080p 的 4 倍（线性 2 倍），正好补上这个缺口。
+      //
+      // 注意：4K 只用于**采集和分析**。录制和预览都会缩到 1080p，
+      // 否则一分钟录制约 350MB，一个仓库一天就撑爆存储，而且完全没必要——
+      // 证据视频看的是打包过程，1080p 足够。
+      if self.session.canSetSessionPreset(.hd4K3840x2160) {
+        self.session.sessionPreset = .hd4K3840x2160
+      } else if self.session.canSetSessionPreset(.hd1920x1080) {
+        self.session.sessionPreset = .hd1920x1080
+      }
 
       guard let device = RecorderController.pickDevice(),
         let input = try? AVCaptureDeviceInput(device: device),
@@ -240,6 +259,7 @@ final class RecorderController: NSObject {
       self.configureFocus(device)
 
       self.videoOutput.alwaysDiscardsLateVideoFrames = true
+      // 明确要 BGRA：后续要给帧画水印、要转 Flutter 纹理，都必须能直接读写像素。
       self.videoOutput.videoSettings = [
         kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
       ]
@@ -580,11 +600,20 @@ final class RecorderController: NSObject {
   /// 只登记“要开始录制”，真正的 writer 在第一帧到达时才创建。
   /// 旋转生效后帧是竖屏的（720×1280），创建前不知道尺寸，
   /// 提前按横屏写死会把画面压扁，所以必须等首帧。
-  private func startRecording(trackingNo: String, lines: [String], result: @escaping FlutterResult) {
+  private func startRecording(
+    trackingNo: String,
+    lines: [String],
+    quality: String,
+    result: @escaping FlutterResult
+  ) {
     guard !isRecording else {
       result(FlutterError(code: "state", message: "already recording", details: nil))
       return
     }
+    // 落盘分辨率跟随设置页。720P 省空间，1080P 更清晰。
+    // 注意这**只影响录制文件**，采集和分析始终是 4K——
+    // 远处条码能不能解出来，靠的是采集端的像素，跟落盘尺寸无关。
+    recordLongEdge = (quality == "p720") ? 1280 : 1920
     let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("recordings", isDirectory: true)
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -612,8 +641,15 @@ final class RecorderController: NSObject {
   private func makeWriter(for pixelBuffer: CVPixelBuffer) -> Bool {
     guard let url = outputURL else { return false }
     try? FileManager.default.removeItem(at: url)
-    let width = CVPixelBufferGetWidth(pixelBuffer)
-    let height = CVPixelBufferGetHeight(pixelBuffer)
+    // 采集是 4K，但落盘是 1080p（见 overlay），这里必须用**落盘**尺寸，
+    // 否则适配器创建的缓冲区尺寸和实际 append 的帧对不上，编码会失败。
+    let srcWidth = CVPixelBufferGetWidth(pixelBuffer)
+    let srcHeight = CVPixelBufferGetHeight(pixelBuffer)
+    let scale = min(1, recordLongEdge / Double(max(srcWidth, srcHeight)))
+    // 编码器要求宽高是偶数。
+    func even(_ v: Double) -> Int { max(2, Int(v.rounded(.down)) / 2 * 2) }
+    let width = even(Double(srcWidth) * scale)
+    let height = even(Double(srcHeight) * scale)
 
     let writer: AVAssetWriter
     do {
@@ -834,6 +870,11 @@ final class RecorderController: NSObject {
   ///
   /// 裁切只作用于送给 Vision 的这一份图，**录制帧完全不受影响**。
   /// 这是「不用把手机贴到面单上」的关键：识别可以放大，录制画面保持原样。
+  ///
+  /// 关于 4K：不裁切时先把整帧降到 1080p 再交给 Vision。原因是 Vision 内部本来
+  /// 就会把大图降采样，直接喂 4K 只是白白多搬一份 8MP 数据，每秒十几次会明显掉帧。
+  /// 真正的收益在**裁切**这条路径上：从 4K 原图裁一小块，比从 1080p 裁同等比例
+  /// 的小块多出 4 倍像素，这才是我要的。
   private func runBarcodeDetection(
     _ pixelBuffer: CVPixelBuffer,
     orientation: CGImagePropertyOrientation,
@@ -855,18 +896,32 @@ final class RecorderController: NSObject {
       image = image.transformed(
         by: CGAffineTransform(translationX: -rect.minX, y: -rect.minY)
       )
-      // 裁出来的区域本身很小（1/5 画面约 384x216），直接交给 Vision 还是看不清。
-      // 再放大 3 倍：Vision 对更大的输入图检测率高得多，
-      // 代价只是一次 GPU 缩放，比识别失败的代价小。
-      image = image.transformed(by: CGAffineTransform(scaleX: 3, y: 3))
+      // 裁出来的区域交给 Vision 前先放大到足够大。放大倍数按裁切区的实际
+      // 像素数决定，而不是写死 3 倍：采集是 4K 时，一块 0.4×0.4 的区域本来
+      // 就有 1536×864，再放大 3 倍会变成 4608×2592 的 12MP 图，Vision 处理
+      // 这种尺寸会明显卡顿，而识别率并不会更高。
+      // 目标是让长边落在 1600 左右——Vision 在这个尺度上识别率最好，也最省时。
+      let croppedWidth = rect.width
+      let upscale = max(1, min(3, 1600 / max(croppedWidth, 1)))
+      if upscale > 1 {
+        image = image.transformed(by: CGAffineTransform(scaleX: upscale, y: upscale))
+      }
       guard let cg = Self.ciContext.createCGImage(image, from: image.extent) else {
         return nil
       }
       handler = VNImageRequestHandler(cgImage: cg, orientation: orientation, options: [:])
     } else {
-      handler = VNImageRequestHandler(
-        cvPixelBuffer: pixelBuffer, orientation: orientation, options: [:]
-      )
+      // 不裁切时先降到 1080p：Vision 内部本来就会降采样大图，
+      // 直接喂 4K 只是多搬一份 8MP 数据，每秒十几次会明显掉帧。
+      if let scaled = downscaledForPreview(pixelBuffer) {
+        handler = VNImageRequestHandler(
+          cvPixelBuffer: scaled, orientation: orientation, options: [:]
+        )
+      } else {
+        handler = VNImageRequestHandler(
+          cvPixelBuffer: pixelBuffer, orientation: orientation, options: [:]
+        )
+      }
     }
 
     guard (try? handler.perform([request])) != nil else { return nil }
@@ -1123,9 +1178,10 @@ extension RecorderController: AVCaptureVideoDataOutputSampleBufferDelegate {
     // 预览纹理必须每帧都刷新，否则 Flutter 纹理永远是空的，预览区只是一块黑底。
     // 录制中送带水印的那一帧，让屏幕和录下来的画面完全一致。
     var frameForPreview = pixelBuffer
+    var previewNeedsScale = true
 
     if isRecording {
-      // 第一帧到了才知道画面实际尺寸（竖屏旋转后是 720×1280），这时才建 writer。
+      // 第一帧到了才知道画面实际尺寸，这时才建 writer。
       if assetWriter == nil {
         _ = makeWriter(for: pixelBuffer)
       }
@@ -1138,9 +1194,18 @@ extension RecorderController: AVCaptureVideoDataOutputSampleBufferDelegate {
         }
         if input.isReadyForMoreMediaData, let overlaid = overlay(pixelBuffer: pixelBuffer) {
           adaptor.append(overlaid, withPresentationTime: time)
+          // 带水印的那一帧已经是 1080p 了，预览直接用它，不需要再缩。
           frameForPreview = overlaid
+          previewNeedsScale = false
         }
       }
+    }
+
+    // 采集是 4K（33MB/帧），原样丢给 Flutter 纹理会明显卡顿。
+    // 预览缩到 1080p 再送，屏幕上根本看不出区别。
+    if previewNeedsScale,
+       let scaled = downscaledForPreview(frameForPreview) {
+      frameForPreview = scaled
     }
 
     texture?.update(frameForPreview)
@@ -1205,10 +1270,55 @@ extension RecorderController: AVCaptureVideoDataOutputSampleBufferDelegate {
     return ci
   }
 
+  /// 预览用的降采样。4K 帧直接交给 Flutter 会明显掉帧，缩到 1080p 后
+  /// 屏上效果几乎看不出差别，但传递和渲染的开销降到 1/4。
+  ///
+  /// 只在**不录制**时用到（录制中已经有 overlay 生成的 1080p 帧了）。
+  private func downscaledForPreview(_ pixelBuffer: CVPixelBuffer) -> CVPixelBuffer? {
+    let srcWidth = CVPixelBufferGetWidth(pixelBuffer)
+    let srcHeight = CVPixelBufferGetHeight(pixelBuffer)
+    guard max(srcWidth, srcHeight) > Int(recordLongEdge) else { return nil }
+    let scale = recordLongEdge / Double(max(srcWidth, srcHeight))
+    func even(_ v: Double) -> Int { max(2, Int(v.rounded(.down)) / 2 * 2) }
+    let width = even(Double(srcWidth) * scale)
+    let height = even(Double(srcHeight) * scale)
+    var output: CVPixelBuffer?
+    let attrs: [String: Any] = [
+      kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+      kCVPixelBufferWidthKey as String: width,
+      kCVPixelBufferHeightKey as String: height,
+      kCVPixelBufferIOSurfacePropertiesKey as String: [:] as CFDictionary,
+    ]
+    guard CVPixelBufferCreate(
+      kCFAllocatorDefault, width, height,
+      kCVPixelFormatType_32BGRA, attrs as CFDictionary, &output
+    ) == kCVReturnSuccess, let out = output else { return nil }
+    let frame = CIImage(cvPixelBuffer: pixelBuffer)
+      .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+    Self.ciContext.render(
+      frame, to: out,
+      bounds: CGRect(x: 0, y: 0, width: width, height: height),
+      colorSpace: CGColorSpaceCreateDeviceRGB()
+    )
+    return out
+  }
+
   /// 把水印烧进画面：时间、模式+单号、打包员。整个合成走 Core Image。
+  ///
+  /// 采集是 4K，但写进视频的固定是 1080p。原因：
+  /// - 4K 一分钟约 350MB，仓库一天录下来根本存不下，也没必要，
+  ///   证据视频看的是打包过程，1080p 完全够。
+  /// - 缩放由 Core Image 在 GPU 上顺手做完（同一趟渲染，几乎不额外花时间），
+  ///   不需要单独再跑一遍。
   private func overlay(pixelBuffer: CVPixelBuffer) -> CVPixelBuffer? {
-    let width = CVPixelBufferGetWidth(pixelBuffer)
-    let height = CVPixelBufferGetHeight(pixelBuffer)
+    let srcWidth = CVPixelBufferGetWidth(pixelBuffer)
+    let srcHeight = CVPixelBufferGetHeight(pixelBuffer)
+    let scale = min(1, recordLongEdge / Double(max(srcWidth, srcHeight)))
+    // 必须和 makeWriter 算出完全一致的尺寸：适配器缓冲区是按 writer 建的，
+    // 少一个像素就对不上，append 会整帧失败。
+    func even(_ v: Double) -> Int { max(2, Int(v.rounded(.down)) / 2 * 2) }
+    let width = even(Double(srcWidth) * scale)
+    let height = even(Double(srcHeight) * scale)
     let bounds = CGRect(x: 0, y: 0, width: width, height: height)
     var output: CVPixelBuffer?
     let attrs: [String: Any] = [
@@ -1224,6 +1334,10 @@ extension RecorderController: AVCaptureVideoDataOutputSampleBufferDelegate {
     ) == kCVReturnSuccess, let out = output else { return nil }
 
     var frame = CIImage(cvPixelBuffer: pixelBuffer)
+    if scale < 1 {
+      // 4K → 1080p。rotate 不用管，方向已经在连接层处理过了。
+      frame = frame.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+    }
     if let wm = watermarkImage(width: width, height: height, now: Date()) {
       frame = wm.composited(over: frame)
     }
