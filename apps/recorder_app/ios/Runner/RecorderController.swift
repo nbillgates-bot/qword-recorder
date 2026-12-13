@@ -180,6 +180,8 @@ final class RecorderController: NSObject {
     case "setLens":
       let lens = (call.arguments as? [String: Any])?["lens"] as? String ?? "wide"
       result(self.setLens(lens))
+    case "flipCamera":
+      result(self.flipCamera())
     case "setTorch":
       let on = (call.arguments as? [String: Any])?["on"] as? Bool ?? false
       let actual = self.setTorch(on)
@@ -595,8 +597,29 @@ final class RecorderController: NSObject {
     return true
   }
 
-  // MARK: - Recording
+  /// 前后摄像头翻转。返回切换后是否为前置。
+  ///
+  /// 前置镜头没有超广角/长焦，切过去后焦段会退回广角；切回后置时回到广角，
+  /// 用户想再换焦段可以自己点。翻转会重建连接，所以旋转要重新设一次
+  /// （switchToDevice 里已经处理）。
+  private func flipCamera() -> Bool {
+    guard let current = videoDevice else { return false }
+    let toFront = (current.position != .front)
+    let position: AVCaptureDevice.Position = toFront ? .front : .back
+    guard let device = AVCaptureDevice.default(
+      .builtInWideAngleCamera, for: .video, position: position
+    ) else {
+      NSLog("flipCamera: no device for position \(position.rawValue)")
+      return false
+    }
+    guard switchToDevice(device) else { return false }
+    manualZoom = 1.0
+    applyZoom(device, to: 1.0)
+    NSLog("flipCamera -> \(toFront ? "front" : "back")")
+    return toFront
+  }
 
+  // MARK: - Recording
   /// 只登记“要开始录制”，真正的 writer 在第一帧到达时才创建。
   /// 旋转生效后帧是竖屏的（720×1280），创建前不知道尺寸，
   /// 提前按横屏写死会把画面压扁，所以必须等首帧。
@@ -1253,7 +1276,16 @@ extension RecorderController: AVCaptureVideoDataOutputSampleBufferDelegate {
     shadow.shadowBlurRadius = fontSize * 0.35
     shadow.shadowOffset = .zero
 
-    let renderer = UIGraphicsImageRenderer(size: size)
+    // 必须显式把 scale 固定成 1：UIGraphicsImageRenderer 默认按屏幕 scale
+    // （iPhone 上是 3x）生成位图，于是 1080x1920 的帧会得到一张 3240x5760 的
+    // 水印图。它和帧合成后整体范围被撑成 3240x5760，而最后 render 的 bounds
+    // 只有 1080x1920，取的是**左下角**那一块——时间戳画在图的顶部，正好在
+    // 取景范围之外，成片里就看不到时间了。预览里也会看到水印位置偏到左下。
+    // scale 固定 1 后，水印图尺寸和帧像素严格一致，位置和范围都能对上。
+    let format = UIGraphicsImageRendererFormat.default()
+    format.scale = 1
+    format.opaque = false
+    let renderer = UIGraphicsImageRenderer(size: size, format: format)
     let image = renderer.image { _ in
       var y = size.height * 0.06
       for line in lines {

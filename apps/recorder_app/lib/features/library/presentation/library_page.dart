@@ -199,13 +199,27 @@ class _LibraryResults extends ConsumerWidget {
 ///
 /// 左滑只露出两个按钮，点了才执行：标记纠纷 / 删除。
 /// 不能在滑到位时直接触发——那样误触一次就把录像删了。
-class _SwipeableRow extends ConsumerWidget {
+///
+/// 删除是两步：第一次点只把按钮改成「确认删除」，再点一次才真删。
+/// 不用弹窗是刻意的——弹窗会盖住列表、要多一次点击，而且滑动手势
+/// 和弹窗叠在一起时手指位置会跳。
+class _SwipeableRow extends ConsumerStatefulWidget {
   const _SwipeableRow({required this.recording});
 
   final Recording recording;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_SwipeableRow> createState() => _SwipeableRowState();
+}
+
+class _SwipeableRowState extends ConsumerState<_SwipeableRow> {
+  /// 已经点过一次删除，按钮处于「确认删除」态。
+  bool _armed = false;
+
+  Recording get recording => widget.recording;
+
+  @override
+  Widget build(BuildContext context) {
     final s = context.s;
     final c = context.colors;
     final isDisputed = recording.isDisputed;
@@ -217,7 +231,7 @@ class _SwipeableRow extends ConsumerWidget {
         extentRatio: 0.5,
         children: [
           SlidableAction(
-            onPressed: (_) => _toggleDisputed(context, ref),
+            onPressed: (_) => _toggleDisputed(context),
             backgroundColor: isDisputed ? c.textSecondary : c.warning,
             foregroundColor: c.onBrand,
             icon: isDisputed
@@ -226,11 +240,13 @@ class _SwipeableRow extends ConsumerWidget {
             label: isDisputed ? s.videoUnmarkDisputed : s.videoMarkDisputed,
           ),
           SlidableAction(
-            onPressed: (_) => _confirmAndDelete(context, ref),
-            backgroundColor: c.danger,
-            foregroundColor: c.onBrand,
-            icon: Icons.delete_outline_rounded,
-            label: s.videoDelete,
+            onPressed: (_) => _tapDelete(),
+            backgroundColor: _armed ? c.danger : c.surfaceMuted,
+            foregroundColor: _armed ? c.onBrand : c.textPrimary,
+            icon: _armed
+                ? Icons.delete_forever_rounded
+                : Icons.delete_outline_rounded,
+            label: _armed ? s.videoConfirmDelete : s.videoDelete,
           ),
         ],
       ),
@@ -241,7 +257,7 @@ class _SwipeableRow extends ConsumerWidget {
     );
   }
 
-  Future<void> _toggleDisputed(BuildContext context, WidgetRef ref) async {
+  Future<void> _toggleDisputed(BuildContext context) async {
     final s = context.s;
     final tags = {...recording.tags};
     final wasDisputed = tags.contains(RecordingTags.disputed);
@@ -266,27 +282,14 @@ class _SwipeableRow extends ConsumerWidget {
     );
   }
 
-  /// 点删除按钮后先问一句，确认了才真删。
-  Future<void> _confirmAndDelete(BuildContext context, WidgetRef ref) async {
-    final s = context.s;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(s.videoDeleteTitle),
-        content: Text(s.videoDeleteMessage),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: Text(s.cancel),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text(s.videoDelete),
-          ),
-        ],
-      ),
-    );
-    if (ok != true || !context.mounted) return;
+  /// 第一次点：只把按钮切成「确认删除」，不动数据。
+  /// 第二次点：真的删。任何一次滑动收起都会由外层重建复位。
+  Future<void> _tapDelete() async {
+    if (!_armed) {
+      setState(() => _armed = true);
+      return;
+    }
+    setState(() => _armed = false);
     await _delete(context, ref);
   }
 

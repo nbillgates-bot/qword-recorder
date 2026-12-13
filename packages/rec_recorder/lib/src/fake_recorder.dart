@@ -81,6 +81,17 @@ class FakeRecorder implements Recorder {
     return true;
   }
 
+  /// 假实现里翻转就是在前后置之间切，返回切换后是否为前置。
+  bool frontCamera = false;
+
+  @override
+  Future<bool> flipCamera() async {
+    frontCamera = !frontCamera;
+    // 前置没有超广角/长焦，切过去时焦段退回广角，和后端行为保持一致。
+    if (frontCamera) lens = 'wide';
+    return frontCamera;
+  }
+
   double zoomFactor = 1;
 
   @override

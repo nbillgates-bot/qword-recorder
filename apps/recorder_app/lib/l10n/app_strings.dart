@@ -28,8 +28,8 @@ final class AppStrings {
   String get summaryReturn => '退';
   String get startShipment => '开始发货打包录像';
   String get startReturn => '开始退货拆包录像';
-  String get startShipmentHint => '面单一扫自动开录，打包全程留证，售后纠纷调得出';
-  String get startReturnHint => '拆包验货全程录像，商品状态有据可查，退货不再扯皮';
+  String get startShipmentHint => '点击开始全自动录制打包视频，自动识别单号并保存视频';
+  String get startReturnHint => '点击开始全自动录制拆包视频，自动识别单号并保存视频';
   String get recentRecordings => '最近录像';
   String get viewAll => '查看全部';
   String get storageTitle => '本机存储';
@@ -62,6 +62,7 @@ final class AppStrings {
   String get lensUltraWide => '超广角';
   String get lensWide => '广角';
   String get lensTelephoto => '长焦';
+  String get switchCamera => '翻转摄像头';
   String get recordStartNow => '开始录制';
   String get recordKeepAwakeHint => '录制中屏幕不会自动熄灭，来电会中止录制';
   String get recordAimAtLabel => '把面单对准镜头，识别到单号会自动开录';
@@ -105,6 +106,9 @@ final class AppStrings {
   String get videoFileMissing => '视频文件不见了，可能已被清理';
   String get videoCannotPlay => '视频无法播放';
   String get videoDelete => '删除';
+
+  /// 二次确认态：第一次点删除只是切到这个文案，再点一次才真删。
+  String get videoConfirmDelete => '确认删除';
   String get videoSaveToGallery => '保存到相册';
   String get videoShare => '分享';
   String get videoMarkDisputed => '标记为纠纷';

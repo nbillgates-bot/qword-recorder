@@ -107,6 +107,12 @@ abstract interface class Recorder {
   /// 切换焦段。这是用户主动选择，会改变录制画面。
   Future<bool> setLens(String lens);
 
+  /// 前后摄像头翻转，返回切换后是否为前置（true = 前置）。
+  ///
+  /// 前置没有超广角/长焦，翻转后焦段会退回广角；识别面单仍然以后置为主，
+  /// 前置主要用于补拍打包员本人或特殊情况。
+  Future<bool> flipCamera();
+
   /// 按倍数设置变焦（手势缩放用）。会改变录制画面。
   Future<void> setZoomFactor(double factor);
 

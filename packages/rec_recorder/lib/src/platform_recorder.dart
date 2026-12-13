@@ -142,6 +142,9 @@ class PlatformRecorder implements Recorder {
       _torchCall('setLens', {'lens': lens});
 
   @override
+  Future<bool> flipCamera() => _torchCall('flipCamera', const {});
+
+  @override
   Future<void> setZoomFactor(double factor) async {
     await _invoke('setZoomFactor', {'factor': factor});
   }

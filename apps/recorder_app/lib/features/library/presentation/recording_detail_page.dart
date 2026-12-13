@@ -34,6 +34,12 @@ class _RecordingDetailPageState extends ConsumerState<RecordingDetailPage> {
   String? _error;
   bool _busy = false;
 
+  /// 同单号多段时用 PageView 左右滑动换段；只有一段时为 null。
+  PageController? _pager;
+
+  /// 正在滑动的段下标，用来避免 onPageChanged 和点列表互相打架。
+  int? _pagerIndex;
+
   @override
   void initState() {
     super.initState();
@@ -49,6 +55,7 @@ class _RecordingDetailPageState extends ConsumerState<RecordingDetailPage> {
   @override
   void dispose() {
     _player?.dispose();
+    _pager?.dispose();
     super.dispose();
   }
 
@@ -209,6 +216,69 @@ class _RecordingDetailPageState extends ConsumerState<RecordingDetailPage> {
   void _selectSegment(Recording r) {
     if (r.id == _current.id) return;
     _open(r);
+    // 从下面列表点进来的，翻页器也要跟过去，否则左右滑动会跳回旧位置。
+    final list = ref.read(segmentsProvider).asData?.value ?? const <Recording>[];
+    final i = list.indexWhere((e) => e.id == r.id);
+    if (i >= 0 && _pager?.hasClients == true && _pagerIndex != i) {
+      _pagerIndex = i;
+      _pager!.animateToPage(
+        i,
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOut,
+      );
+    }
+  }
+
+  /// 左右滑动换段：页面动了才真正切播放器。
+  void _onPageChanged(List<Recording> list, int index) {
+    if (index < 0 || index >= list.length) return;
+    _pagerIndex = index;
+    final r = list[index];
+    if (r.id == _current.id) return;
+    _open(r);
+  }
+
+  /// 播放区。同单号有多段时外面套一层 PageView，左右滑动直接换下一条，
+  /// 不用退出页面再从列表里点。
+  Widget _buildPlayer() {
+    final segments =
+        ref.watch(segmentsProvider).asData?.value ?? const <Recording>[];
+    final index = segments.indexWhere((r) => r.id == _current.id);
+    if (segments.length < 2 || index < 0) {
+      return _Player(controller: _player, error: _error);
+    }
+    _pagerIndex ??= index;
+    _pager ??= PageController(initialPage: index);
+    final c = context.colors;
+    return Column(
+      children: [
+        AspectRatio(
+          aspectRatio: 9 / 16,
+          child: PageView.builder(
+            controller: _pager,
+            itemCount: segments.length,
+            onPageChanged: (i) => _onPageChanged(segments, i),
+            itemBuilder: (_, i) => i == index
+                ? _Player(controller: _player, error: _error)
+                // 滑到一半露出来的相邻段只占位，不另开播放器——同时解码两路
+                // 视频在低端机上会明显掉帧。
+                : _SegmentPlaceholder(recording: segments[i], index: i, total: segments.length),
+          ),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.swipe_rounded, size: AppIconSizes.sm, color: c.textMuted),
+            const SizedBox(width: AppSpacing.xxs),
+            Text(
+              '${index + 1} / ${segments.length}',
+              style: AppTextStyles.caption.copyWith(color: c.textMuted),
+            ),
+          ],
+        ),
+      ],
+    );
   }
 
   @override
@@ -238,7 +308,7 @@ class _RecordingDetailPageState extends ConsumerState<RecordingDetailPage> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 const SizedBox(height: AppSpacing.sm),
-                _Player(controller: _player, error: _error),
+                _buildPlayer(),
                 const SizedBox(height: AppSpacing.lg),
                 _Meta(recording: _current),
                 _Segments(currentId: _current.id, onSelect: _selectSegment),
@@ -254,6 +324,56 @@ class _RecordingDetailPageState extends ConsumerState<RecordingDetailPage> {
         onToggleDisputed: _toggleDisputed,
         onDelete: _delete,
         onShare: _share,
+      ),
+    );
+  }
+}
+
+/// 滑动时露出来的相邻片段。深底 + 时间，明示"这是另一段"。
+class _SegmentPlaceholder extends StatelessWidget {
+  const _SegmentPlaceholder({
+    required this.recording,
+    required this.index,
+    required this.total,
+  });
+
+  final Recording recording;
+  final int index;
+  final int total;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return ClipRRect(
+      borderRadius: AppRadius.lgAll,
+      child: ColoredBox(
+        color: c.preview,
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.videocam_outlined,
+                size: AppIconSizes.xl,
+                color: c.onPreview.withValues(alpha: 0.6),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              Text(
+                formatShortDateTime(recording.startedAt),
+                style: AppTextStyles.mono.copyWith(
+                  color: c.onPreview.withValues(alpha: 0.8),
+                ),
+              ),
+              const SizedBox(height: AppSpacing.xxs),
+              Text(
+                '${index + 1} / $total',
+                style: AppTextStyles.caption.copyWith(
+                  color: c.onPreview.withValues(alpha: 0.6),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

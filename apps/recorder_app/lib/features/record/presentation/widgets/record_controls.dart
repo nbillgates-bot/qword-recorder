@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:rec_ui/rec_ui.dart';
 
 import '../../../../app/providers.dart';
+import '../../../../l10n/app_strings.dart';
 import '../../../../l10n/strings_ext.dart';
 import '../../application/record_controller.dart';
 
@@ -54,6 +55,36 @@ class _RecordControlsState extends ConsumerState<RecordControls> {
     setState(() => _lens = lens);
   }
 
+  String _lensLabel(AppStrings s, String lens) => switch (lens) {
+        'ultraWide' => s.lensUltraWide,
+        'telephoto' => s.lensTelephoto,
+        _ => s.lensWide,
+      };
+
+  /// 焦段选择弹窗。
+  ///
+  /// 用深色浮层贴在按钮上方，而不是标准底部弹窗：录制页本来就是深色，
+  /// 底部弹出会把结束按钮盖住，而且用户要的是"就地切换"，不该跳一次层级。
+  Future<void> _openLensPicker(AppStrings s, AppColors c) async {
+    final picked = await showDialog<String>(
+      context: context,
+      barrierColor: Colors.black26,
+      builder: (dialogContext) => _LensPickerDialog(
+        lenses: _lenses,
+        current: _lens,
+        labelOf: (lens) => _lensLabel(s, lens),
+      ),
+    );
+    if (picked != null && picked != _lens) await _selectLens(picked);
+  }
+
+  Future<void> _flipCamera() async {
+    final front = await ref.read(recorderProvider).flipCamera();
+    if (!mounted) return;
+    // 前置没有超广角/长焦，切过去后焦段退回广角，和后端行为一致。
+    if (front) setState(() => _lens = 'wide');
+  }
+
   Future<void> _toggleTorch() async {
     final on = await ref.read(recorderProvider).toggleTorch();
     if (mounted) setState(() => _torchOn = on);
@@ -94,32 +125,27 @@ class _RecordControlsState extends ConsumerState<RecordControls> {
               onTap: _toggleTorch,
             ),
             _IconAction(
+              icon: Icons.flip_camera_ios_outlined,
+              tooltip: s.switchCamera,
+              onTap: _flipCamera,
+            ),
+            _IconAction(
               icon: Icons.keyboard_outlined,
               tooltip: s.recordManualInput,
               onTap: _openManualInput,
             ),
           ],
         ),
-        // 焦段预设：只显示这台机器真的有的镜头。
+        // 焦段改成左下角的胶囊按钮，点开后弹单选列表。
+        // 原来的一排三个按钮太占地方，把画面挤矮了；胶囊只占一个图标的位置。
         if (_lenses.length > 1) ...[
           const SizedBox(height: AppSpacing.md),
-          Row(
-            children: [
-              for (final lens in _lenses) ...[
-                Expanded(
-                  child: _LensButton(
-                    label: switch (lens) {
-                      'ultraWide' => s.lensUltraWide,
-                      'telephoto' => s.lensTelephoto,
-                      _ => s.lensWide,
-                    },
-                    isActive: lens == _lens,
-                    onTap: () => _selectLens(lens),
-                  ),
-                ),
-                if (lens != _lenses.last) const SizedBox(width: AppSpacing.sm),
-              ],
-            ],
+          Align(
+            alignment: Alignment.centerLeft,
+            child: _LensPill(
+              label: _lensLabel(s, _lens),
+              onTap: () => _openLensPicker(s, c),
+            ),
           ),
         ],
         if (st.isRecording) ...[
@@ -253,15 +279,15 @@ class _ManualInputSheetState extends State<_ManualInputSheet> {
 }
 
 /// 焦段预设按钮。用户自己选镜头，这是唯一会改变录制画面的地方。
-class _LensButton extends StatelessWidget {
-  const _LensButton({
-    required this.label,
-    required this.isActive,
-    required this.onTap,
-  });
+/// 焦段胶囊：一个圆角小按钮，显示当前焦段，点开弹单选列表。
+///
+/// 参考图里的做法是"一个按钮 + 弹出列表"，而不是三个按钮平铺。
+/// 好处是只占一行里的一小块，画面能留得更大；而且焦段本来就是低频操作，
+/// 没必要一直占着主界面。
+class _LensPill extends StatelessWidget {
+  const _LensPill({required this.label, required this.onTap});
 
   final String label;
-  final bool isActive;
   final VoidCallback onTap;
 
   @override
@@ -269,19 +295,99 @@ class _LensButton extends StatelessWidget {
     final c = context.colors;
     return GestureDetector(
       onTap: onTap,
-      child: AnimatedContainer(
-        duration: AppDurations.fast,
-        padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
-        decoration: BoxDecoration(
-          color: isActive ? c.brand : c.surfaceMuted,
-          borderRadius: AppRadius.mdAll,
+      child: Container(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.md,
+          vertical: AppSpacing.sm,
         ),
-        child: Text(
-          label,
-          textAlign: TextAlign.center,
-          style: AppTextStyles.label.copyWith(
-            color: isActive ? c.onBrand : c.textSecondary,
-            fontWeight: isActive ? FontWeight.w600 : FontWeight.w500,
+        decoration: BoxDecoration(
+          color: c.preview.withValues(alpha: 0.72),
+          borderRadius: AppRadius.mdAll,
+          border: Border.all(
+            color: c.onPreview.withValues(alpha: 0.22),
+            width: 1,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.camera_alt_outlined, size: 16, color: c.onPreview),
+            const SizedBox(width: AppSpacing.xs),
+            Text(
+              label,
+              style: AppTextStyles.label.copyWith(
+                color: c.onPreview,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 焦段单选弹窗。深色卡片浮在中间偏下，点空白处关闭。
+class _LensPickerDialog extends StatelessWidget {
+  const _LensPickerDialog({
+    required this.lenses,
+    required this.current,
+    required this.labelOf,
+  });
+
+  final List<String> lenses;
+  final String current;
+  final String Function(String) labelOf;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Center(
+      child: Material(
+        color: Colors.transparent,
+        child: Container(
+          width: 210,
+          padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+          decoration: BoxDecoration(
+            // 深色半透明卡片：录制页背景是画面本身，纯白卡片会非常刺眼。
+            color: c.preview.withValues(alpha: 0.94),
+            borderRadius: AppRadius.lgAll,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final lens in lenses)
+                InkWell(
+                  onTap: () => Navigator.of(context).pop(lens),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.md,
+                      vertical: AppSpacing.sm,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          lens == current
+                              ? Icons.check_circle_rounded
+                              : Icons.circle_outlined,
+                          size: 18,
+                          color: lens == current ? c.brand : c.onPreview,
+                        ),
+                        const SizedBox(width: AppSpacing.sm),
+                        Text(
+                          labelOf(lens),
+                          style: AppTextStyles.body.copyWith(
+                            color: lens == current ? c.brand : c.onPreview,
+                            fontWeight: lens == current
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
           ),
         ),
       ),
