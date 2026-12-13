@@ -27,6 +27,19 @@ class _RecordPageState extends ConsumerState<RecordPage> {
   void initState() {
     super.initState();
     _applyInitialKind();
+    // 标记页面已打开：防打扰据此保持亮屏，即使还没识别到单号、还没开录。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        ref.read(recordControllerProvider.notifier).setOnRecordPage(true);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    // 离开录制页，放开亮屏锁。
+    ref.read(recordControllerProvider.notifier).setOnRecordPage(false);
+    super.dispose();
   }
 
   @override

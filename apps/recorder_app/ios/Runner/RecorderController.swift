@@ -387,17 +387,8 @@ final class RecorderController: NSObject {
   private func setZoom(_ zoom: CGFloat) {
     manualZoom = zoom
     sessionQueue.async { [weak self] in
-      guard let device = self?.videoDevice else { return }
-      do {
-        try device.lockForConfiguration()
-        device.videoZoomFactor = max(
-          device.minAvailableVideoZoomFactor,
-          min(zoom, device.maxAvailableVideoZoomFactor)
-        )
-        device.unlockForConfiguration()
-      } catch {
-        NSLog("setZoom failed: \(error)")
-      }
+      guard let self, let device = self.videoDevice else { return }
+      self.applyZoom(device, to: zoom)
     }
   }
 
@@ -663,7 +654,6 @@ final class RecorderController: NSObject {
       do {
         try device.lockForConfiguration()
         // 只把对焦点挪到条码上，对焦模式保持 continuousAutoFocus。
-        // 之前这里写 .autoFocus，对焦一次就锁死，下一张面单移过来就不管了。
         if device.isFocusPointOfInterestSupported {
           device.focusPointOfInterest = CGPoint(x: cx, y: cy)
           if device.isFocusModeSupported(.continuousAutoFocus) {
@@ -674,20 +664,56 @@ final class RecorderController: NSObject {
           device.exposurePointOfInterest = CGPoint(x: cx, y: cy)
           device.exposureMode = .continuousAutoExposure
         }
-        let target = RecordingMath.autoZoomTarget(
-          barcodeWidth: boundingBox.width,
-          currentZoom: device.videoZoomFactor,
-          deviceMaxZoom: device.maxAvailableVideoZoomFactor,
-          autoEnabled: self.autoZoomEnabled,
-          manualZoom: self.manualZoom,
-          requireDecodableSize: zoomUntilDecodable
-        )
-        if abs(target - device.videoZoomFactor) > 0.01 {
-          device.videoZoomFactor = target
-        }
         device.unlockForConfiguration()
       } catch {
-        NSLog("focusAndZoom failed: \(error)")
+        NSLog("focusAndZoom focus failed: \(error)")
+      }
+
+      let target = RecordingMath.autoZoomTarget(
+        barcodeWidth: boundingBox.width,
+        currentZoom: device.videoZoomFactor,
+        deviceMaxZoom: device.maxAvailableVideoZoomFactor,
+        autoEnabled: self.autoZoomEnabled,
+        manualZoom: self.manualZoom,
+        requireDecodableSize: zoomUntilDecodable
+      )
+      if abs(target - device.videoZoomFactor) > 0.02 {
+        NSLog(
+          "zoom \(String(format: "%.2f", device.videoZoomFactor)) -> "
+            + "\(String(format: "%.2f", target)) "
+            + "(boxWidth \(String(format: "%.3f", boundingBox.width)), "
+            + "decodable \(zoomUntilDecodable))"
+        )
+        self.applyZoom(device, to: target)
+      }
+    }
+  }
+
+  /// 真正把变焦倍数下发到设备。
+  ///
+  /// 不能直接写 device.videoZoomFactor。在多摄虚拟设备（triple / dualWide）上，
+  /// 系统会按自己的时机切换镜头，直赋值经常被忽略——表现就是“代码跑了但画面没动”。
+  /// 必须用 ramp(toVideoZoomFactor:)，它走同一条内部通道，由系统排队执行。
+  private func applyZoom(_ device: AVCaptureDevice, to factor: CGFloat) {
+    let clamped = max(
+      device.minAvailableVideoZoomFactor,
+      min(factor, device.maxAvailableVideoZoomFactor)
+    )
+    do {
+      try device.lockForConfiguration()
+      device.ramp(toVideoZoomFactor: clamped, withRate: 8)
+      device.unlockForConfiguration()
+    } catch {
+      NSLog("ramp zoom failed: \(error)")
+      // 兜底：ramp 失败时退回直赋值，至少试一次。
+      if let dev = videoDevice {
+        do {
+          try dev.lockForConfiguration()
+          dev.videoZoomFactor = clamped
+          dev.unlockForConfiguration()
+        } catch {
+          NSLog("direct zoom failed: \(error)")
+        }
       }
     }
   }
@@ -699,13 +725,7 @@ final class RecorderController: NSObject {
     guard Date().timeIntervalSince(lastBarcodeAt) > RecordingMath.zoomIdleReset else { return }
     sessionQueue.async { [weak self] in
       guard let self, let device = self.videoDevice, device.videoZoomFactor > 1.01 else { return }
-      do {
-        try device.lockForConfiguration()
-        device.videoZoomFactor = 1
-        device.unlockForConfiguration()
-      } catch {
-        NSLog("relaxZoom failed: \(error)")
-      }
+      self.applyZoom(device, to: 1)
     }
   }
 

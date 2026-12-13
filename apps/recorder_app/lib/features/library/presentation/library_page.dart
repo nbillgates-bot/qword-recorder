@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:rec_core/rec_core.dart';
 import 'package:rec_ui/rec_ui.dart';
@@ -57,19 +58,39 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   @override
   void initState() {
     super.initState();
-    final keyword = widget.initialKeyword;
-    if (keyword != null && keyword.isNotEmpty) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          ref.read(libraryFilterProvider.notifier).setKeyword(keyword);
-        }
-      });
-    }
+    _applyKeyword(widget.initialKeyword);
     if (widget.autofocusSearch) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _focusNode.requestFocus();
       });
     }
+  }
+
+  /// 首页再次搜索时，路由复用同一个 LibraryPage，initState 不会再跑。
+  /// 不在这里同步的话，第二次搜索的词就进不来（只有第一次有效）。
+  @override
+  void didUpdateWidget(LibraryPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialKeyword != widget.initialKeyword) {
+      _applyKeyword(widget.initialKeyword);
+      // 搜索框里的文字也要跟着换，否则显示的仍是上一次的词。
+      _searchController.text = widget.initialKeyword ?? '';
+    }
+    if (widget.autofocusSearch && !oldWidget.autofocusSearch) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focusNode.requestFocus();
+      });
+    }
+  }
+
+  /// 首页带过来的关键词直接落成筛选条件，进入即可看到结果。
+  void _applyKeyword(String? keyword) {
+    if (keyword == null || keyword.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        ref.read(libraryFilterProvider.notifier).setKeyword(keyword);
+      }
+    });
   }
 
   @override
@@ -176,8 +197,8 @@ class _LibraryResults extends ConsumerWidget {
 
 /// 单条录像的滑动操作。
 ///
-/// 右滑 → 标记/取消纠纷；左滑 → 删除。两个动作都先回弹（Dismissible 不真的移除
-/// 这一项），数据变化后由 provider 重新拉取列表，避免列表项状态和数据不同步。
+/// 左滑只露出两个按钮，点了才执行：标记纠纷 / 删除。
+/// 不能在滑到位时直接触发——那样误触一次就把录像删了。
 class _SwipeableRow extends ConsumerWidget {
   const _SwipeableRow({required this.recording});
 
@@ -189,30 +210,29 @@ class _SwipeableRow extends ConsumerWidget {
     final c = context.colors;
     final isDisputed = recording.isDisputed;
 
-    return Dismissible(
+    return Slidable(
       key: ValueKey(recording.id),
-      // 两个方向都不真的移除：动作在这里做，列表由 provider 刷新。
-      confirmDismiss: (direction) async {
-        if (direction == DismissDirection.startToEnd) {
-          await _toggleDisputed(context, ref);
-          return false;
-        }
-        final ok = await _confirmDelete(context);
-        if (ok != true) return false;
-        await _delete(context, ref);
-        return false;
-      },
-      background: _SwipeBackground(
-        color: isDisputed ? c.textSecondary : c.warning,
-        icon: isDisputed ? Icons.report_off_outlined : Icons.report_outlined,
-        label: isDisputed ? s.videoUnmarkDisputed : s.videoMarkDisputed,
-        alignment: Alignment.centerLeft,
-      ),
-      secondaryBackground: _SwipeBackground(
-        color: c.danger,
-        icon: Icons.delete_outline_rounded,
-        label: s.videoDelete,
-        alignment: Alignment.centerRight,
+      endActionPane: ActionPane(
+        motion: const DrawerMotion(),
+        extentRatio: 0.5,
+        children: [
+          SlidableAction(
+            onPressed: (_) => _toggleDisputed(context, ref),
+            backgroundColor: isDisputed ? c.textSecondary : c.warning,
+            foregroundColor: c.onBrand,
+            icon: isDisputed
+                ? Icons.report_off_outlined
+                : Icons.report_outlined,
+            label: isDisputed ? s.videoUnmarkDisputed : s.videoMarkDisputed,
+          ),
+          SlidableAction(
+            onPressed: (_) => _confirmAndDelete(context, ref),
+            backgroundColor: c.danger,
+            foregroundColor: c.onBrand,
+            icon: Icons.delete_outline_rounded,
+            label: s.videoDelete,
+          ),
+        ],
       ),
       child: ColoredBox(
         color: c.background,
@@ -237,17 +257,19 @@ class _SwipeableRow extends ConsumerWidget {
     );
     final result = await ref.read(recordingRepositoryProvider).save(updated);
     if (!context.mounted) return;
+    // 成功与失败各回各自的提示，别写反。
     _toast(
       context,
       result.isOk
-          ? s.videoSaveFailed
-          : (wasDisputed ? s.videoUnmarkedDisputed : s.videoMarkedDisputed),
+          ? (wasDisputed ? s.videoUnmarkedDisputed : s.videoMarkedDisputed)
+          : s.videoSaveFailed,
     );
   }
 
-  Future<bool?> _confirmDelete(BuildContext context) {
+  /// 点删除按钮后先问一句，确认了才真删。
+  Future<void> _confirmAndDelete(BuildContext context, WidgetRef ref) async {
     final s = context.s;
-    return showDialog<bool>(
+    final ok = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(s.videoDeleteTitle),
@@ -264,6 +286,8 @@ class _SwipeableRow extends ConsumerWidget {
         ],
       ),
     );
+    if (ok != true || !context.mounted) return;
+    await _delete(context, ref);
   }
 
   Future<void> _delete(BuildContext context, WidgetRef ref) async {
@@ -296,38 +320,3 @@ class _SwipeableRow extends ConsumerWidget {
   }
 }
 
-/// 滑动时露出的底层提示条。
-class _SwipeBackground extends StatelessWidget {
-  const _SwipeBackground({
-    required this.color,
-    required this.icon,
-    required this.label,
-    required this.alignment,
-  });
-
-  final Color color;
-  final IconData icon;
-  final String label;
-  final Alignment alignment;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return Container(
-      color: color,
-      alignment: alignment,
-      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xl),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, color: c.onBrand),
-          const SizedBox(width: AppSpacing.sm),
-          Text(
-            label,
-            style: AppTextStyles.label.copyWith(color: c.onBrand),
-          ),
-        ],
-      ),
-    );
-  }
-}

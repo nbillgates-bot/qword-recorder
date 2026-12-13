@@ -82,12 +82,15 @@ class _RecordingGuardState extends ConsumerState<RecordingGuard>
 
   @override
   Widget build(BuildContext context) {
-    ref.listen(recordControllerProvider.select((s) => s.isRecording), (
-      _,
-      isRecording,
-    ) {
-      _syncWakelock(isRecording);
-    });
+    // 亮屏锁跟着“录制页是否打开”走，而不是“是否在录”：
+    // 用户停在录制页等面单时，也不会因为几分钟没操作就息屏黑掉。
+    final onRecordTab = ref.watch(
+      recordControllerProvider.select((s) => s.isOnRecordPage),
+    );
+    final isRecording = ref.watch(
+      recordControllerProvider.select((s) => s.isRecording),
+    );
+    _syncWakelock(onRecordTab || isRecording);
     return widget.child;
   }
 }

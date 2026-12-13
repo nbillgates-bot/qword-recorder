@@ -48,6 +48,7 @@ final class RecordSessionState {
     this.recorder = const RecorderState(),
     this.saved = const [],
     this.notice,
+    this.isOnRecordPage = false,
   });
 
   /// 下一段录像使用的模式。
@@ -61,6 +62,10 @@ final class RecordSessionState {
   /// 本次打开录制页后保存的录像，最新在前。
   final List<Recording> saved;
   final RecordNotice? notice;
+
+  /// 录制页当前是否在前台。防打扰靠它判断要不要保持亮屏：
+  /// 停在录制页等面单时也不能息屏。
+  final bool isOnRecordPage;
 
   bool get isRecording => recorder.isRecording;
 
@@ -78,6 +83,7 @@ final class RecordSessionState {
     RecorderState? recorder,
     List<Recording>? saved,
     RecordNotice? notice,
+    bool? isOnRecordPage,
   }) =>
       RecordSessionState(
         kind: kind ?? this.kind,
@@ -86,6 +92,7 @@ final class RecordSessionState {
         recorder: recorder ?? this.recorder,
         saved: saved ?? this.saved,
         notice: notice ?? this.notice,
+        isOnRecordPage: isOnRecordPage ?? this.isOnRecordPage,
       );
 }
 
@@ -128,6 +135,12 @@ class RecordController extends Notifier<RecordSessionState> {
   /// 录制中不允许切换模式，避免一段录像的水印和类型不一致。
   void setKind(RecordingKind kind) {
     if (!state.isRecording) state = state.copyWith(kind: kind);
+  }
+
+  /// 录制页进出时调用。防打扰据此决定是否保持亮屏。
+  void setOnRecordPage(bool onPage) {
+    if (state.isOnRecordPage == onPage) return;
+    state = state.copyWith(isOnRecordPage: onPage);
   }
 
   /// 手动补单号：扫不到面单时的兜底，行为与识别到面单一致。
