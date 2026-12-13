@@ -350,13 +350,22 @@ final class RecorderController: NSObject {
     }
     enableAutoMacroSwitching(device)
   }
-
   /// 强制对画面中心做一次对焦。
   ///
   /// 关键点：这一步不能等“识别到条码”才做。之前只在 handle(barcode) 里触发，
   /// 于是成了死循环——对不上焦就识别不到，识别不到就不去对焦，面单永远拍不清。
   /// 现在改成周期性主动对焦，画面中心附近的东西先对上焦，条码才识别得出来。
+  /// 强制对画面中心做一次对焦。**只在还没找到任何目标时**才该调用。
+  ///
+  /// 这里有个曾经把识别卡死的问题：这个函数每隔十几帧就被调用一次，
+  /// 每次都把焦点拽回画面正中心。而面单基本不在正中（手持时往往偏上或偏下），
+  /// 于是 focusOnly 刚把焦点移到条码上，0.4 秒后又被拽回中心，画面一直是糊的，
+  /// 条码永远解不出来。真机截图里"条码占 39% 宽度、肉眼清晰、整张图糊"
+  /// 就是这个症状。
+  ///
+  /// 现在只在完全没有目标时才回中心（由调用方判断），并且不覆盖已有的对焦点。
   private func focusCenter() {
+    guard Date().timeIntervalSince(lastBarcodeAt) > 2.0 else { return }
     sessionQueue.async { [weak self] in
       guard let self, let device = self.videoDevice else { return }
       do {
@@ -364,12 +373,10 @@ final class RecorderController: NSObject {
         if device.isFocusPointOfInterestSupported {
           device.focusPointOfInterest = CGPoint(x: 0.5, y: 0.5)
         }
-        if device.isFocusModeSupported(.autoFocus) {
-          device.focusMode = .autoFocus
-          // 对焦一次后会停在 .autoFocus，这里立刻切回连续对焦，
-          // 面单移动时还能继续跟焦。
+        if device.isFocusModeSupported(.continuousAutoFocus) {
           device.focusMode = .continuousAutoFocus
         }
+        // 让设备自己决定焦点，别停在锁死的 .autoFocus 上。
         if device.isExposurePointOfInterestSupported {
           device.exposurePointOfInterest = CGPoint(x: 0.5, y: 0.5)
           if device.isExposureModeSupported(.continuousAutoExposure) {
@@ -764,6 +771,12 @@ final class RecorderController: NSObject {
         handle(result: hit)
         return
       }
+    }
+    // 超过约 1 秒都没检测到任何框，就把旧框清掉。
+    // 之前这里一直传 lastBarcodeBox，屏幕上会继续画着上一次的位置——
+    // 真机截图里能看到两帧画面完全不同、橙框却分毫不差地停在同一个地方。
+    if framesWithoutBarcode > 6 {
+      lastBarcodeBox = nil
     }
     emitDiagnostics(box: lastBarcodeBox, decoded: false)
   }
