@@ -329,7 +329,9 @@ class _StatusRow extends StatelessWidget {
         s.recordCameraStarting,
       ),
       RecordPhase.waitingForCode => (
-        Icons.center_focus_strong_rounded,
+        // 用「相机」图标而不是「对焦框」：对焦框（方框四角）看起来很像全屏按钮，
+        // 用户会去点它。这里只是状态提示，不响应点击。
+        Icons.videocam_outlined,
         c.warning,
         s.recordReady,
       ),

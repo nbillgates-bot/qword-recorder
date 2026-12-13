@@ -661,7 +661,18 @@ final class RecorderController: NSObject {
       // 连框都检测不到。每几帧做一次中心裁切放大重试，打破
       // “太小 → 检测不到 → 不放大 → 一直太小”的死循环。
       framesWithoutBarcode += 1
-      if framesWithoutBarcode % 6 == 0 {
+      // 前几帧就给一次中等放大：远处面单在整幅画面里太小，等轮换到高倍数太慢。
+      if framesWithoutBarcode == 3 {
+        lastSoftwareZoom = 2.0
+        if let cropped = runBarcodeDetection(
+          pixelBuffer, orientation: workingOrientation,
+          crop: centerCrop(softwareZoom: lastSoftwareZoom)
+        ), let obs = cropped.observation {
+          handle(result: obs)
+          return
+        }
+      }
+      if framesWithoutBarcode % 4 == 0 {
         lastSoftwareZoom = nextSoftwareZoom()
         if let cropped = runBarcodeDetection(
           pixelBuffer, orientation: workingOrientation,
@@ -734,10 +745,16 @@ final class RecorderController: NSObject {
     return (nil, nil)
   }
 
-  /// 软件放大档位轮换：1 → 1.8 → 2.8 → 1。只作用于识别用的裁切图。
+  /// 软件放大档位轮换。只作用于识别用的裁切图，不影响录制画面。
+  ///
+  /// 档位开到 5 倍是有意的：摄像头离面单较远时，条码在 1280x720 的画面里可能
+  /// 只有几十个像素宽，Vision 连框都检测不出来。裁切 1/5 区域再放大后，
+  /// 条码的有效像素数提升 25 倍，才够解码。
+  /// 代价是裁切图分辨率低，所以档位要轮换着试——总有一档刚好。
   private func nextSoftwareZoom() -> CGFloat {
-    if lastSoftwareZoom < 1.4 { return 1.8 }
-    if lastSoftwareZoom < 2.4 { return 2.8 }
+    if lastSoftwareZoom < 1.4 { return 2.0 }
+    if lastSoftwareZoom < 2.4 { return 3.5 }
+    if lastSoftwareZoom < 4.0 { return 5.0 }
     return 1
   }
 
@@ -882,43 +899,38 @@ final class RecorderController: NSObject {
 
   /// 真正把变焦倍数下发到设备。
   ///
-  /// 不能直接写 device.videoZoomFactor。在多摄虚拟设备（triple / dualWide）上，
-  /// 系统会按自己的时机切换镜头，直赋值经常被忽略——表现就是“代码跑了但画面没动”。
-  /// 必须用 ramp(toVideoZoomFactor:)，它走同一条内部通道，由系统排队执行。
+  /// 两种情况区别对待：
+  /// - 用户手动选焦段（manualZoom 非空）：直赋值，立即生效。
+  ///   跨镜头切换（1x → 0.5x 超广角）时 ramp 会被系统按自己的节奏推迟，
+  ///   表现就是“点了没反应”。
+  /// - 让位给识别（manualZoom 为空）：ramp 平滑过渡，画面不跳。
   private func applyZoom(_ device: AVCaptureDevice, to factor: CGFloat) {
     let clamped = max(
       device.minAvailableVideoZoomFactor,
       min(factor, device.maxAvailableVideoZoomFactor)
     )
+    let isManual = manualZoom != nil
     do {
       try device.lockForConfiguration()
-      device.ramp(toVideoZoomFactor: clamped, withRate: 8)
-      device.unlockForConfiguration()
-    } catch {
-      NSLog("ramp zoom failed: \(error)")
-      // 兜底：ramp 失败时退回直赋值，至少试一次。
-      if let dev = videoDevice {
-        do {
-          try dev.lockForConfiguration()
-          dev.videoZoomFactor = clamped
-          dev.unlockForConfiguration()
-        } catch {
-          NSLog("direct zoom failed: \(error)")
-        }
+      if isManual {
+        device.videoZoomFactor = clamped
+      } else {
+        device.ramp(toVideoZoomFactor: clamped, withRate: 8)
       }
+      device.unlockForConfiguration()
+      NSLog(
+        "zoom \(isManual ? "manual" : "auto") -> \(String(format: "%.2f", clamped))"
+          + " (\(String(format: "%.2f", device.minAvailableVideoZoomFactor))"
+          + "..\(String(format: "%.2f", device.maxAvailableVideoZoomFactor)))"
+      )
+    } catch {
+      NSLog("applyZoom failed: \(error)")
     }
   }
 
-  /// 一段时间没识别到面单就缩回 1x。否则一旦放大到 3x，
-  /// 换下一件货时条码已经跑出画面，就再也识别不到、也永远缩不回来。
-  private func relaxZoomIfIdle() {
-    guard autoZoomEnabled, manualZoom == nil else { return }
-    guard Date().timeIntervalSince(lastBarcodeAt) > RecordingMath.zoomIdleReset else { return }
-    sessionQueue.async { [weak self] in
-      guard let self, let device = self.videoDevice, device.videoZoomFactor > 1.01 else { return }
-      self.applyZoom(device, to: 1)
-    }
-  }
+
+  /// 识别不再改相机焦段，这里的自动缩回也就没有意义了。
+  /// 保留一个空实现会让人以为它还在起作用，直接删掉更清楚。
 
   private func currentZoom() -> CGFloat { videoDevice?.videoZoomFactor ?? 1 }
 
@@ -970,7 +982,6 @@ extension RecorderController: AVCaptureVideoDataOutputSampleBufferDelegate {
     frameTick += 1
     if frameTick % analyzeEveryFrames == 0 {
       detectBarcode(in: pixelBuffer)
-      relaxZoomIfIdle()
     }
 
     // 先对上焦，条码才识别得出来。这里不等识别结果，定期主动对一次画面中心；
