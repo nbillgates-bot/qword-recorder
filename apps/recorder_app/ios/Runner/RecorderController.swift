@@ -880,12 +880,13 @@ final class RecorderController: NSObject {
 
   /// 条码识别请求。
   ///
-  /// revision 用最新版：新算法对远景、倾斜、低对比度条码的检测率明显更好。
-  /// symbologies 只保留快递面单会用的，减少误判。
+  /// 只用 SDK 里确实存在的两个设置：
+  /// - symbologies：只保留快递面单会用的，减少误判和计算量。
+  /// - revision：用最新算法版本，对远景、倾斜、低对比度条码检测率更高。
   ///
-  /// isBarcodeDecodingEnabled 在 iOS 16 上默认是 true，这里显式打开只是防止
-  /// 未来版本改默认值；本机 Xcode 14 的 SDK 没有这个符号，用编译器版本隔离。
-  /// 它**不是**“只有贴近才能识别”的原因，别指望靠它解决问题。
+  /// 注意：VNDetectBarcodesRequest 没有「开关解码」这类属性（查过 iOS 16.2
+  /// SDK 头文件确认）。它默认就会解码，读不出内容单纯是图像里条码太小或太糊，
+  /// 只能靠提高分辨率和分块放大解决。
   private func makeBarcodeRequest() -> VNDetectBarcodesRequest {
     let request = VNDetectBarcodesRequest()
     request.symbologies = [
@@ -898,11 +899,6 @@ final class RecorderController: NSObject {
       .qr,
       .dataMatrix,
     ]
-    #if compiler(>=5.9)
-      if #available(iOS 16.0, *) {
-        request.isBarcodeDecodingEnabled = true
-      }
-    #endif
     if let latest = VNDetectBarcodesRequest.supportedRevisions.last {
       request.revision = latest
     }
