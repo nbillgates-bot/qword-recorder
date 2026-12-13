@@ -459,11 +459,20 @@ final class RecorderController: NSObject {
   private func setLens(_ lens: String) -> Bool {
     guard let current = videoDevice else { return false }
 
-    // 优先换物理镜头。超广角(0.5x)在虚拟设备上做不到，必须换成物理超广角设备。
+    // 优先换物理镜头。超广角 0.5x 在虚拟设备上做不到，必须换成物理超广角。
     if let physical = Self.physicalDevice(for: lens) {
       if switchToDevice(physical) {
-        manualZoom = lens == "ultraWide" ? nil : 1.0
-        NSLog("lens \(lens) -> physical \(physical.deviceType.rawValue)")
+        // 关键：换完设备必须把 zoom 复位到 1.0。
+        // 长焦镜头本身就是 2x/3x 光学倍率，如果还叠着之前的 videoZoomFactor，
+        // 等于在长焦上再数码放大——画面必然糊。超广角同理，放大后画面更差。
+        manualZoom = 1.0
+        applyZoom(physical, to: 1.0)
+        NSLog(
+          "lens \(lens) -> physical \(physical.deviceType.rawValue),"
+            + " zoom reset to 1.0 (range "
+            + "\(physical.minAvailableVideoZoomFactor)"
+            + "..\(physical.maxAvailableVideoZoomFactor))"
+        )
         return true
       }
     }
@@ -752,20 +761,24 @@ final class RecorderController: NSObject {
   /// 分块扫描：把画面切成 3x3，每块单独放大后识别。
   ///
   /// 之前只在画面中心裁一块。如果面单不在正中（很常见——手持时往往偏下），
-  /// 再怎么放大也扫不到。分块能覆盖整个画面，代价是非关键帧多跑几次 Vision。
+  /// 再怎么放大也扫不到。分块能覆盖整个画面，代价是没识别到时多跑几次 Vision。
   /// 只作用在识别图上，录制画面一点不受影响。
+  ///
+  /// 坐标说明：3 列起点 0 / 0.3 / 0.6，每块宽 0.4 —— 相邻块重叠 0.1，
+  /// 最后一列 0.6+0.4=1.0 正好贴到右边缘。纵向同理。
+  /// 这样九块完整铺满画面，条码不会落在任何缝隙里。
   private func scanTiles(_ pixelBuffer: CVPixelBuffer) -> VNBarcodeObservation? {
-    // 每轮从不同的分块开始，避免总在同一块上排队。
+    // 每轮从不同块开始，避免总在同一块上排队，几轮内能覆盖全部九个位置。
     let tileStart = framesWithoutBarcode / 2 % 9
     for offset in 0..<9 {
       let index = (tileStart + offset) % 9
       let col = CGFloat(index % 3)
       let row = CGFloat(index / 3)
-      // 每块取 40% 宽高并留 10% 重叠，避免条码正好被切在接缝上。
       let w: CGFloat = 0.4
       let h: CGFloat = 0.4
-      let x = min(max(col * 0.3 + 0.05 - w / 2 + 0.15, 0), 1 - w)
-      let y = min(max(row * 0.3 + 0.05 - h / 2 + 0.15, 0), 1 - h)
+      // 0.3 是块间距，0.4 是块宽：起点 0/0.3/0.6，覆盖到 1.0。
+      let x = min(col * 0.3, 1 - w)
+      let y = min(row * 0.3, 1 - h)
       let crop = CGRect(x: x, y: y, width: w, height: h)
       lastSoftwareZoom = 1 / w
       if let r = runBarcodeDetection(
@@ -777,7 +790,6 @@ final class RecorderController: NSObject {
     }
     return nil
   }
-
 
   /// 跑一次检测，可选先按归一化区域裁切。
   ///
