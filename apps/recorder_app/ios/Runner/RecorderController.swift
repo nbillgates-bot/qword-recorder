@@ -574,7 +574,9 @@ final class RecorderController: NSObject {
     guard let oldInput = session.inputs
       .compactMap({ $0 as? AVCaptureDeviceInput }).first else { return false }
     // 已经是这个设备就不用换。
-    if oldInput.device.deviceType == device.deviceType { return true }
+    // 必须比 uniqueID，不能比 deviceType：前后摄像头都是 .builtInWideAngleCamera，
+    // 按类型比较会判定"已经是同一台"，直接 return true，翻转按钮因此毫无反应。
+    if oldInput.device.uniqueID == device.uniqueID { return true }
 
     guard let newInput = try? AVCaptureDeviceInput(device: device) else {
       NSLog("switchToDevice: cannot create input for \(device.deviceType.rawValue)")
@@ -1265,15 +1267,18 @@ extension RecorderController: AVCaptureVideoDataOutputSampleBufferDelegate {
     let lines = RecordingMath.watermarkLines(
       now: now, businessLines: watermarkLines, formatter: timeFormatter
     )
-    let fontSize = size.height * 0.028
+    let fontSize = size.height * 0.024
+    // monospacedDigitSystemFont：等宽的是数字，汉字和字母仍是系统正文字体。
+    // 时间每秒都在变，等宽数字能避免整行左右抖动；但纯等宽字体（monospacedSystemFont）
+    // 会把中文也拉成方头方脑的样子，看着像终端输出，不适合给客户看。
     let attrs: [NSAttributedString.Key: Any] = [
-      .font: UIFont.monospacedSystemFont(ofSize: fontSize, weight: .semibold),
+      .font: UIFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .medium),
       .foregroundColor: UIColor.white,
     ]
     // 加一圈描边，浅色面单上白字才不会糊成一片。
     let shadow = NSShadow()
-    shadow.shadowColor = UIColor.black.withAlphaComponent(0.85)
-    shadow.shadowBlurRadius = fontSize * 0.35
+    shadow.shadowColor = UIColor.black.withAlphaComponent(0.9)
+    shadow.shadowBlurRadius = fontSize * 0.45
     shadow.shadowOffset = .zero
 
     // 必须显式把 scale 固定成 1：UIGraphicsImageRenderer 默认按屏幕 scale
@@ -1286,14 +1291,22 @@ extension RecorderController: AVCaptureVideoDataOutputSampleBufferDelegate {
     format.scale = 1
     format.opaque = false
     let renderer = UIGraphicsImageRenderer(size: size, format: format)
+
+    // 画在左下角：和预览里给用户看的那份位置一致，成片和屏幕所见相同。
+    // 录制页本身就在这块画面的上方压了状态角标，水印放下面不会撞在一起。
+    var lineAttrs = attrs
+    lineAttrs[.shadow] = shadow
+    let rendered = lines.map { NSAttributedString(string: $0, attributes: lineAttrs) }
+    let lineGap = fontSize * 0.42
+    let blockHeight = rendered.reduce(0.0) { $0 + $1.size().height + lineGap } - lineGap
+    let marginX = size.width * 0.035
+    let marginY = size.height * 0.045
+
     let image = renderer.image { _ in
-      var y = size.height * 0.06
-      for line in lines {
-        var lineAttrs = attrs
-        lineAttrs[.shadow] = shadow
-        let str = NSAttributedString(string: line, attributes: lineAttrs)
-        str.draw(at: CGPoint(x: size.width * 0.03, y: y))
-        y += str.size().height * 1.3
+      var y = size.height - marginY - blockHeight
+      for str in rendered {
+        str.draw(at: CGPoint(x: marginX, y: y))
+        y += str.size().height + lineGap
       }
     }
     guard let cg = image.cgImage else { return nil }

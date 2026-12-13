@@ -32,6 +32,9 @@ class _RecordControlsState extends ConsumerState<RecordControls> {
   /// 当前选中的焦段。
   String _lens = 'wide';
 
+  /// 是否已切到前置。前置没有超广角/长焦，焦段胶囊要跟着隐藏。
+  bool _isFront = false;
+
   @override
   void initState() {
     super.initState();
@@ -81,8 +84,13 @@ class _RecordControlsState extends ConsumerState<RecordControls> {
   Future<void> _flipCamera() async {
     final front = await ref.read(recorderProvider).flipCamera();
     if (!mounted) return;
-    // 前置没有超广角/长焦，切过去后焦段退回广角，和后端行为一致。
-    if (front) setState(() => _lens = 'wide');
+    // 前置没有超广角/长焦，切过去后焦段退回广角，胶囊也一并隐藏。
+    setState(() {
+      _isFront = front;
+      if (front) _lens = 'wide';
+      // 前置没有闪光灯，切过去后开关状态归零，避免图标显示成"已开"。
+      if (front) _torchOn = false;
+    });
   }
 
   Future<void> _toggleTorch() async {
@@ -116,6 +124,15 @@ class _RecordControlsState extends ConsumerState<RecordControls> {
         Row(
           children: [
             Expanded(child: _StatusRow(state: st)),
+            // 焦段胶囊：和右侧三个图标同在一行，不单独占一行。
+            // 原来平铺三个按钮会把画面挤矮，胶囊只占一个图标的宽度。
+            if (_lenses.length > 1 && !_isFront) ...[
+              _LensPill(
+                label: _lensLabel(s, _lens),
+                onTap: () => _openLensPicker(s, c),
+              ),
+              const SizedBox(width: AppSpacing.xxs),
+            ],
             _IconAction(
               icon: _torchOn
                   ? Icons.flashlight_on_rounded
@@ -136,18 +153,6 @@ class _RecordControlsState extends ConsumerState<RecordControls> {
             ),
           ],
         ),
-        // 焦段改成左下角的胶囊按钮，点开后弹单选列表。
-        // 原来的一排三个按钮太占地方，把画面挤矮了；胶囊只占一个图标的位置。
-        if (_lenses.length > 1) ...[
-          const SizedBox(height: AppSpacing.md),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: _LensPill(
-              label: _lensLabel(s, _lens),
-              onTap: () => _openLensPicker(s, c),
-            ),
-          ),
-        ],
         if (st.isRecording) ...[
           const SizedBox(height: AppSpacing.md),
           RecButton(

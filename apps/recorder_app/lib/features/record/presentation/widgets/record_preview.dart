@@ -112,12 +112,17 @@ class _RecordPreviewState extends ConsumerState<RecordPreview> {
                 left: AppSpacing.md,
                 child: _StatusBadge(state: recorder),
               ),
-              Positioned(
-                left: AppSpacing.md,
-                right: AppSpacing.md,
-                bottom: AppSpacing.md,
-                child: _WatermarkPreview(state: recorder),
-              ),
+              // 录制中不再叠这一层：原生已经把同样的水印烧进帧里了，
+              // 而且烧水印后的帧就是拿去显示的那一帧，屏幕上已经有一份。
+              // 再叠一层会变成两份重叠的文字。
+              // 不录制时这一层才有意义——它预览"录下来会长什么样"。
+              if (!recorder.isRecording)
+                Positioned(
+                  left: AppSpacing.md,
+                  right: AppSpacing.md,
+                  bottom: AppSpacing.md,
+                  child: _WatermarkPreview(state: recorder),
+                ),
             ],
           ),
         ),
@@ -343,6 +348,8 @@ class _StatusBadge extends StatelessWidget {
 }
 
 /// 与烧进视频的水印同一规则（buildWatermarkLines），所见即所得。
+/// 未开录时预览"这里将来会长什么样"。录制中不显示——那时原生已经把
+/// 一模一样的水印烧进画面了，再叠一层就是两份重影。
 class _WatermarkPreview extends ConsumerWidget {
   const _WatermarkPreview({required this.state});
 
@@ -352,7 +359,7 @@ class _WatermarkPreview extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
     final no = state.trackingNo;
-    final lines = state.isRecording && no != null
+    final lines = no != null && no.isNotEmpty
         ? buildWatermarkLines(
             trackingNo: no,
             kindLabel: (state.kind ?? RecordingKind.shipment).label(context.s),
