@@ -98,8 +98,13 @@ class _RecordingDetailPageState extends ConsumerState<RecordingDetailPage> {
   }
 
   String? _localPathFor(Recording r) {
+    // 库里存的是相对 Documents 的路径（旧数据可能是已失效的绝对路径），
+    // 这里拼回本机当前容器下的真实位置，否则 App 更新后一条都打不开。
+    final docs = ref.read(documentsPathProvider);
     for (final l in r.locations) {
-      if (l.kind == StorageKind.device && l.uri.isNotEmpty) return l.uri;
+      if (l.kind == StorageKind.device && l.uri.isNotEmpty) {
+        return resolveMediaPath(l.uri, docs);
+      }
     }
     return null;
   }

@@ -26,8 +26,8 @@ final class AppStrings {
   String get summaryToday => '今日';
   String get summaryShipment => '发';
   String get summaryReturn => '退';
-  String get startShipment => '开始发货打包录像';
-  String get startReturn => '开始退货拆包录像';
+  String get startShipment => '开始发货录像';
+  String get startReturn => '开始收货拆包录像';
   String get startShipmentHint => '点击开始全自动录制打包视频，自动识别单号并保存视频';
   String get startReturnHint => '点击开始全自动录制拆包视频，自动识别单号并保存视频';
   String get recentRecordings => '最近录像';
@@ -138,6 +138,12 @@ final class AppStrings {
   String get settingsLanBackup => '备份到电脑';
   String get settingsCloudDrive => '备份到网盘';
   String get settingsAutoClean => '确认备份后自动清理本机';
+  String get settingsCleanOrphans => '清理残留文件';
+  String get settingsCleanOrphansHint => '录制中断留下的半截文件，清掉不占空间';
+  String cleanOrphansFound(int files, String size) => '发现 $files 个残留文件，共 $size';
+  String get cleanOrphansNone => '没有需要清理的残留文件';
+  String cleanOrphansDone(int files, String size) => '已清理 $files 个文件，腾出 $size';
+  String get cleanOrphansFailed => '清理失败，请稍后再试';
   String get settingsEvidence => '证据';
   String get settingsFingerprint => '视频指纹（SHA-256）';
   String get settingsFingerprintDesc => '录完自动计算，用于证明视频没有被改动';

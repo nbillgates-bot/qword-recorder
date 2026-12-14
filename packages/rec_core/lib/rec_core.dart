@@ -12,5 +12,6 @@ export 'src/sync/sync_meta.dart';
 export 'src/usecases/dashboard_stats.dart';
 export 'src/usecases/search_recordings.dart';
 export 'src/utils/formatters.dart';
+export 'src/utils/media_path.dart';
 export 'src/utils/storage_estimate.dart';
 export 'src/utils/watermark.dart';

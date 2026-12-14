@@ -16,6 +16,13 @@ final databaseProvider = Provider<AppDatabase>((ref) {
   throw StateError('databaseProvider 必须在启动时覆盖');
 });
 
+/// 本机 Documents 目录的绝对路径。启动时由 main 覆写。
+///
+/// 录像文件的位置一律按「相对 Documents」保存（见 rec_core 的 media_path），
+/// 因为 iOS 每次安装/更新都会换容器 UUID，存绝对路径的话老录像升级后就找不到了。
+/// 只有 `toPersistentPath` / `resolveMediaPath` 需要它，别的地方不要直接用。
+final documentsPathProvider = Provider<String>((ref) => '');
+
 /// 设备 ID。首次启动时生成并持久化，后续同一台设备保持不变，
 /// 用于多设备同步时区分数据来源。
 /// 设备 ID：异步读取。需要同步值的地方用 `.valueOrNull ?? 'local-device'`。
@@ -72,6 +79,7 @@ final recordingRepositoryProvider = Provider<RecordingRepository>((ref) {
     db,
     deviceId: deviceId,
     clock: ref.watch(clockProvider),
+    documentsPath: ref.watch(documentsPathProvider),
   );
   ref.onDispose(repo.dispose);
   return repo;

@@ -40,6 +40,19 @@ Future<AppDatabase?> _initDatabase() async {
   }
 }
 
+/// 本机 Documents 目录。录像是相对它保存的（见 rec_core 的 media_path），
+/// iOS 换容器 UUID 后靠它重新拼出可用路径。
+Future<String> _documentsPath() async {
+  try {
+    final docs = await const MethodChannel('recorder/preview')
+        .invokeMethod<String>('getDocumentsPath');
+    return docs ?? '';
+  } on Object catch (e) {
+    debugPrint('读取 Documents 路径失败：$e');
+    return '';
+  }
+}
+
 /// 调试用深链：qwordrec://inject 会用内置测试面单触发一次识别，
 /// 让“识别 → 开录 → 切单”在没有真实相机时也能自动化验证。
 Future<void> _handleDeepLink(String url, ProviderContainer container) async {
@@ -54,10 +67,12 @@ Future<void> _handleDeepLink(String url, ProviderContainer container) async {
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final db = await _initDatabase();
+  final documentsPath = await _documentsPath();
 
   final container = ProviderContainer(
     overrides: [
       if (db != null) databaseProvider.overrideWithValue(db),
+      documentsPathProvider.overrideWithValue(documentsPath),
     ],
   );
 

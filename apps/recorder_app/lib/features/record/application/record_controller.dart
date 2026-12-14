@@ -295,6 +295,8 @@ class RecordController extends Notifier<RecordSessionState> {
       kind: current.kind ?? state.kind,
       // 打包员实体接入前暂用名字作为 id。
       operatorId: ref.read(operatorNameProvider),
+      // 存相对 Documents 的路径，否则 App 一更新容器 UUID 变了，老录像全部失效。
+      documentsPath: ref.read(documentsPathProvider),
     );
     final saved = (await ref.read(recordingRepositoryProvider).save(recording))
         .valueOrNull;

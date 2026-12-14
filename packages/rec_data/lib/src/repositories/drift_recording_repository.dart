@@ -11,12 +11,20 @@ import '../db/mappers.dart';
 /// 语义必须与 `InMemoryRecordingRepository` 完全一致（见 RecordingQuery.matches），
 /// 两边的单元测试用同一组用例，保证替换实现时行为不变。
 class DriftRecordingRepository implements RecordingRepository {
-  DriftRecordingRepository(this._db, {required this.deviceId, Clock? clock})
-      : _clock = clock ?? DateTime.now;
+  DriftRecordingRepository(
+    this._db, {
+    required this.deviceId,
+    Clock? clock,
+    this.documentsPath = '',
+  }) : _clock = clock ?? DateTime.now;
 
   final AppDatabase _db;
   final String deviceId;
   final Clock _clock;
+
+  /// 本机 Documents 目录。读出来的录像文件位置会按它重新拼，
+  /// 兼容老版本存下的、因容器 UUID 变化而失效的绝对路径。
+  final String documentsPath;
   final _changes = StreamController<void>.broadcast();
 
   @override
@@ -41,6 +49,30 @@ class DriftRecordingRepository implements RecordingRepository {
     }
   }
 
+  /// 行 → 实体，顺带把文件位置归一化成相对路径。
+  ///
+  /// 老版本存的是绝对路径。iOS 每次更新 App 都会换容器 UUID，那些路径
+  /// 全部失效——录像文件其实还在，只是指向它的线断了，用户看到的就是
+  /// "更新一次程序，之前保存的录像就没了"。这里读到旧数据时顺手修，
+  /// 下次保存就会写回相对形式。
+  Recording _entity(RecordingRow row) {
+    final r = row.toEntity();
+    if (documentsPath.isEmpty) return r;
+    return r.copyWith(
+      locations: [
+        for (final l in r.locations)
+          l.kind == StorageKind.device
+              ? StorageLocation(
+                  kind: l.kind,
+                  uri: normalizeStoredPath(l.uri),
+                  holderDeviceId: l.holderDeviceId,
+                  verifiedAt: l.verifiedAt,
+                )
+              : l,
+      ],
+    );
+  }
+
   @override
   Future<Result<Recording>> getById(String id) async {
     try {
@@ -50,7 +82,7 @@ class DriftRecordingRepository implements RecordingRepository {
       if (row == null) {
         return Err(AppFailure(FailureCode.notFound, 'recording $id'));
       }
-      return Ok(row.toEntity());
+      return Ok(_entity(row));
     } on Object catch (e) {
       return Err(AppFailure(FailureCode.io, 'get failed', e));
     }
@@ -65,7 +97,7 @@ class DriftRecordingRepository implements RecordingRepository {
             )
             ..orderBy([(t) => OrderingTerm.desc(t.startedAt)]))
           .get();
-      return Ok(rows.map((r) => r.toEntity()).toList());
+      return Ok(rows.map(_entity).toList());
     } on Object catch (e) {
       return Err(AppFailure(FailureCode.io, 'find failed', e));
     }
@@ -104,7 +136,7 @@ class DriftRecordingRepository implements RecordingRepository {
         ..limit(query.limit, offset: query.offset);
 
       final rows = await q.get();
-      final result = rows.map((r) => r.toEntity()).toList();
+      final result = rows.map(_entity).toList();
       // LIKE 只是粗筛，这里用实体逻辑做最终判定。
       return Ok(result.where(query.matches).toList());
     } on Object catch (e) {

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:rec_core/rec_core.dart';
 import 'package:rec_recorder/rec_recorder.dart';
 import 'package:rec_ui/rec_ui.dart';
 
@@ -7,6 +8,7 @@ import '../../../app/providers.dart';
 import '../../../l10n/strings_ext.dart';
 import '../../../shared/debug_overlay.dart';
 import '../../../shared/recording_settings.dart';
+import '../application/storage_cleanup.dart';
 
 /// 后续改为从 package_info 读取。
 const _appVersion = '0.1.0';
@@ -85,6 +87,13 @@ class SettingsPage extends ConsumerWidget {
                     _ComingSoonTile(icon: Icons.computer_outlined, title: s.settingsLanBackup),
                     _ComingSoonTile(icon: Icons.cloud_outlined, title: s.settingsCloudDrive),
                     _ComingSoonTile(icon: Icons.cleaning_services_outlined, title: s.settingsAutoClean),
+                    RecListTile(
+                      title: s.settingsCleanOrphans,
+                      subtitle: Text(s.settingsCleanOrphansHint, style: AppTextStyles.caption),
+                      leading: const RecIconBadge(icon: Icons.delete_sweep_outlined),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => _cleanOrphans(context, ref),
+                    ),
                   ],
                 ),
                 gap,
@@ -137,6 +146,40 @@ class SettingsPage extends ConsumerWidget {
         ],
       ),
     );
+  }
+
+  /// 清理 `recordings/` 下没有记录引用的文件。
+  ///
+  /// 这些是录制中断（来电、切后台、被杀进程）留下的半截文件。它们不会出现在
+  /// 证据库里，却在悄悄占空间。只删目录内、无人引用的文件，记录一个都不动。
+  Future<void> _cleanOrphans(BuildContext context, WidgetRef ref) async {
+    final s = context.s;
+    final docs = ref.read(documentsPathProvider);
+    final repo = ref.read(recordingRepositoryProvider);
+
+    // 先把全部记录取出来，才知道哪些文件还在用。
+    // limit 给大值：这里要的是全集，不是分页结果。
+    final all = (await repo.search(const RecordingQuery(limit: 100000)))
+            .valueOrNull ??
+        const <Recording>[];
+
+    final report = await cleanOrphanRecordings(
+      documentsPath: docs,
+      recordings: all,
+    );
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            report.isEmpty
+                ? s.cleanOrphansNone
+                : s.cleanOrphansDone(report.files, formatBytes(report.bytes)),
+          ),
+        ),
+      );
+    if (!report.isEmpty) ref.invalidate(recordingChangesProvider);
   }
 
   Future<void> _editOperator(BuildContext context, WidgetRef ref, String current) async {

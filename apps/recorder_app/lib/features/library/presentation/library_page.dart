@@ -301,9 +301,10 @@ class _SwipeableRowState extends ConsumerState<_SwipeableRow> {
   Future<void> _delete(BuildContext context, WidgetRef ref) async {
     final s = context.s;
     // 先删文件再删记录：文件删不掉时保留记录，用户还能再试。
+    final docs = ref.read(documentsPathProvider);
     for (final l in recording.locations) {
       if (l.kind != StorageKind.device || l.uri.isEmpty) continue;
-      final file = File(l.uri);
+      final file = File(resolveMediaPath(l.uri, docs));
       if (await file.exists()) {
         try {
           await file.delete();

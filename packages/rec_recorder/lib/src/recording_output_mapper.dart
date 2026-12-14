@@ -10,6 +10,7 @@ extension RecordingOutputMapper on RecordingOutput {
     required RecordingKind kind,
     required String operatorId,
     String? stationId,
+    String documentsPath = '',
   }) =>
       Recording(
         meta: meta,
@@ -25,7 +26,9 @@ extension RecordingOutputMapper on RecordingOutput {
           for (final p in segmentPaths)
             StorageLocation(
               kind: StorageKind.device,
-              uri: p,
+              // 存相对 Documents 的路径。iOS 更新 App 会换容器 UUID，
+              // 绝对路径到时候全部失效，录像明明还在却打不开。
+              uri: toPersistentPath(p, documentsPath),
               holderDeviceId: meta.deviceId,
             ),
         ],
