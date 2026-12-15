@@ -1,8 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:rec_ui/rec_ui.dart';
-
 import 'package:rec_core/rec_core.dart';
+import 'package:rec_ui/rec_ui.dart';
 
 import '../../../l10n/app_strings.dart';
 import '../../../l10n/strings_ext.dart';
@@ -91,7 +92,7 @@ class _PaywallPageState extends ConsumerState<PaywallPage> {
       _busy = false;
       _notice = active ? s.proRestored : s.proNothingToRestore;
     });
-    if (active) Navigator.of(context).maybePop(true);
+    if (active) unawaited(Navigator.of(context).maybePop(true));
   }
 
   @override

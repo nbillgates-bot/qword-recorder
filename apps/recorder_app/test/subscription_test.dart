@@ -70,7 +70,7 @@ void main() {
     final c = await _container(store, db);
     final now = DateTime.now();
 
-    store.emit(PurchaseEvent(PurchaseEventKind.granted, plan: SubscriptionPlan.monthly));
+    store.emit(const PurchaseEvent(PurchaseEventKind.granted, plan: SubscriptionPlan.monthly));
     await Future<void>.delayed(Duration.zero);
 
     expect(c.read(isSubscribedProvider), isTrue);
@@ -82,8 +82,8 @@ void main() {
   test('订阅状态落盘，重启后仍是会员', () async {
     final db = AppDatabase.memory();
     final store = _FakeStore();
-    final c = await _container(store, db);
-    store.emit(PurchaseEvent(PurchaseEventKind.granted, plan: SubscriptionPlan.yearly));
+    await _container(store, db);
+    store.emit(const PurchaseEvent(PurchaseEventKind.granted, plan: SubscriptionPlan.yearly));
     await Future<void>.delayed(Duration.zero);
     await Future<void>.delayed(Duration.zero);
 
@@ -130,7 +130,7 @@ void main() {
     final db = AppDatabase.memory();
     final store = _FakeStore();
     final c = await _container(store, db);
-    store.emit(PurchaseEvent(PurchaseEventKind.canceled, plan: SubscriptionPlan.monthly));
+    store.emit(const PurchaseEvent(PurchaseEventKind.canceled, plan: SubscriptionPlan.monthly));
     await Future<void>.delayed(Duration.zero);
     expect(c.read(isSubscribedProvider), isFalse);
   });

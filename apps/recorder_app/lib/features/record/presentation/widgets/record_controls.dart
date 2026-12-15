@@ -85,7 +85,7 @@ class _RecordControlsState extends ConsumerState<RecordControls> {
     final picked = await showMenu<String>(
       context: context,
       color: c.preview.withValues(alpha: 0.96),
-      shape: RoundedRectangleBorder(borderRadius: AppRadius.lgAll),
+      shape: const RoundedRectangleBorder(borderRadius: AppRadius.lgAll),
       // 弹出框底边贴在胶囊上方 4px 处，左边和胶囊对齐。
       position: RelativeRect.fromLTRB(
         topLeft.dx,

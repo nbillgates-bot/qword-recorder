@@ -1,16 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:rec_core/rec_core.dart';
 import 'package:rec_recorder/rec_recorder.dart';
-import 'package:go_router/go_router.dart';
 import 'package:rec_ui/rec_ui.dart';
 
 import '../../../app/providers.dart';
 import '../../../app/routes.dart';
-import '../../subscription/application/subscription_controller.dart';
 import '../../../l10n/strings_ext.dart';
 import '../../../shared/debug_overlay.dart';
 import '../../../shared/recording_settings.dart';
+import '../../subscription/application/subscription_controller.dart';
 import '../application/storage_cleanup.dart';
 
 /// 后续改为从 package_info 读取。

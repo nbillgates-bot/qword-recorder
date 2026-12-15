@@ -11,10 +11,10 @@ import 'package:video_player/video_player.dart';
 
 import '../../../app/providers.dart';
 import '../../../app/routes.dart';
-import '../../subscription/application/subscription_controller.dart';
 import '../../../l10n/strings_ext.dart';
 import '../../../shared/recording_kind_ui.dart';
 import '../../../shared/recording_tile.dart';
+import '../../subscription/application/subscription_controller.dart';
 import '../application/detail_providers.dart';
 
 /// 录像详情：进来即自动播放，下面挂单号的全部片段和操作。

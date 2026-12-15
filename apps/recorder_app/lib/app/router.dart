@@ -6,8 +6,8 @@ import '../features/home/presentation/home_page.dart';
 import '../features/library/presentation/library_page.dart';
 import '../features/library/presentation/recording_detail_page.dart';
 import '../features/record/presentation/record_page.dart';
-import '../features/subscription/presentation/paywall_page.dart';
 import '../features/settings/presentation/settings_page.dart';
+import '../features/subscription/presentation/paywall_page.dart';
 import 'app_shell.dart';
 import 'routes.dart';
 

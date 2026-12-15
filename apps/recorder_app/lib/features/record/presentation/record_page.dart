@@ -138,13 +138,13 @@ class _CompactRecordLayout extends StatelessWidget {
   const _CompactRecordLayout();
 
   @override
-  Widget build(BuildContext context) => Column(
+  Widget build(BuildContext context) => const Column(
         children: [
-          const Expanded(child: RecordPreview(aspectRatio: 9 / 16, fill: true)),
+          Expanded(child: RecordPreview(aspectRatio: 9 / 16, fill: true)),
           SafeArea(
             top: false,
             child: Padding(
-              padding: const EdgeInsets.all(AppSpacing.lg),
+              padding: EdgeInsets.all(AppSpacing.lg),
               child: RecordControls(),
             ),
           ),
@@ -157,14 +157,14 @@ class _WideRecordLayout extends StatelessWidget {
   const _WideRecordLayout();
 
   @override
-  Widget build(BuildContext context) => RecPageBody(
+  Widget build(BuildContext context) => const RecPageBody(
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: AppSpacing.lg),
+          padding: EdgeInsets.symmetric(vertical: AppSpacing.lg),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Expanded(flex: 3, child: RecordPreview(aspectRatio: 16 / 9)),
-              const SizedBox(width: AppSpacing.xl),
+              Expanded(flex: 3, child: RecordPreview(aspectRatio: 16 / 9)),
+              SizedBox(width: AppSpacing.xl),
               Expanded(
                 flex: 1,
                 child: SingleChildScrollView(child: RecordControls()),
