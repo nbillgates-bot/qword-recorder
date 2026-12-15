@@ -2,9 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:rec_core/rec_core.dart';
 import 'package:rec_recorder/rec_recorder.dart';
+import 'package:go_router/go_router.dart';
 import 'package:rec_ui/rec_ui.dart';
 
 import '../../../app/providers.dart';
+import '../../../app/routes.dart';
+import '../../subscription/application/subscription_controller.dart';
 import '../../../l10n/strings_ext.dart';
 import '../../../shared/debug_overlay.dart';
 import '../../../shared/recording_settings.dart';
@@ -21,6 +24,8 @@ class SettingsPage extends ConsumerWidget {
     final s = context.s;
     final operatorName = ref.watch(operatorNameProvider);
     final settings = ref.watch(recordingSettingsProvider);
+    final status = ref.watch(subscriptionProvider);
+    final isActive = status.isActiveAt(DateTime.now());
     final notifier = ref.read(recordingSettingsProvider.notifier);
     const gap = SizedBox(height: AppSpacing.lg);
     return Scaffold(
@@ -77,6 +82,31 @@ class SettingsPage extends ConsumerWidget {
                         ],
                         child: _ValueText(s.minutes(settings.idleTimeoutMinutes)),
                       ),
+                    ),
+                  ],
+                ),
+                gap,
+                RecGroupedList(
+                  title: s.settingsSubscription,
+                  children: [
+                    RecListTile(
+                      title: s.proTitle,
+                      subtitle: Text(
+                        isActive
+                            ? s.proExpiresAt(
+                                formatDate(status.expiresAt ?? DateTime.now()),
+                              )
+                            : s.proSubtitle,
+                        style: AppTextStyles.caption,
+                      ),
+                      leading: RecIconBadge(
+                        icon: Icons.workspace_premium_outlined,
+                        tone: isActive ? RecTone.success : RecTone.neutral,
+                      ),
+                      trailing: isActive
+                          ? RecTag(label: s.enabled, tone: RecTone.success)
+                          : const Icon(Icons.chevron_right_rounded),
+                      onTap: () => context.push(AppRoutes.paywall),
                     ),
                   ],
                 ),

@@ -5,7 +5,7 @@ final class AppStrings {
 
   static const zh = AppStrings._();
 
-  String get appName => '发货录像';
+  String get appName => '收发录';
 
   // 导航
   String get navHome => '首页';
@@ -118,12 +118,42 @@ final class AppStrings {
   String get videoDeleted => '已删除';
   String get videoSavedToGallery => '已保存到相册';
   String get videoSaveFailed => '保存失败';
+  String get videoSavePermissionDenied => '没有相册权限，请到系统设置里允许“收发录”添加照片';
+  String get videoSaveNoSpace => '手机存储空间不足，无法保存到相册';
   String get videoShareFailed => '分享失败';
   String get videoMarkedDisputed => '已标记为纠纷';
   String get videoUnmarkedDisputed => '已取消纠纷标记';
   String get videoSegmentsTitle => '该单号的全部录像';
 
+  // 订阅
+  String get proTitle => '收发录 Pro';
+  String get proSubtitle => '保存到相册是会员功能';
+  String get proFeatureSave => '把举证视频保存到系统相册';
+  String get proFeatureKeep => '原始画质 + 视频指纹，随时可导出';
+  String get proFeatureSupport => '支持小团队长期留证';
+  String get proMonthly => '按月';
+  String get proQuarterly => '按季度';
+  String get proYearly => '按年';
+  String get proYearlyHint => '最划算';
+  String proPerMonth(String price) => '折合每月 $price';
+  String get proSubscribe => '订阅';
+  String get proRestore => '恢复购买';
+  String get proCurrentPlan => '当前订阅';
+  String proExpiresAt(String date) => '有效期至 $date';
+  String get proPending => '正在等待商店确认…';
+  String get proGranted => '订阅成功，现在可以保存到相册了';
+  String get proCanceled => '已取消购买';
+  String get proFailed => '购买失败，请稍后再试';
+  String get proUnavailable => '当前设备不支持内购，或商品还未上架';
+  String get proAlreadyActive => '你已经是会员';
+  String get proPaywallTitle => '订阅后才能保存到相册';
+  String get proPaywallMessage => '录像是本机证据，导出到相册方便随时出示。订阅 Pro 即可一键保存。';
+  String get proRestored => '已恢复购买';
+  String get proNothingToRestore => '没有找到可恢复的购买';
+  String get proTerms => '订阅会自动续期，可在系统设置里随时取消。';
+
   // 设置
+  String get settingsSubscription => '会员订阅';
   String get defaultOperatorName => '打包员A';
   String get settingsOperator => '打包员';
   String get settingsOperatorName => '当前打包员';

@@ -105,3 +105,14 @@ lib/
 | go_router | 路由 | recorder_app |
 | uuid | 生成 UUID v7 | rec_core |
 | fake_async | 测试中控制计时器和虚拟时间（仅 dev） | recorder_app |
+| gal | 保存视频到系统相册（`album:` 需 NSPhotoLibraryUsageDescription） | recorder_app |
+| share_plus | 分享视频文件 | recorder_app |
+| video_player | 详情页播放录像 | recorder_app |
+| flutter_slidable | 证据库列表滑动操作 | recorder_app |
+| wakelock_plus | 录制页保持亮屏 | recorder_app |
+| flutter_tts | 语音播报单号 | recorder_app |
+
+**内购不用第三方库**：`in_app_purchase` 各版本在旧 Xcode 上编译不过（新版头文件用
+Xcode 15 的 `visionos` 平台宏，旧版要求 iOS 17.4 的 StoreKit 2 接口）。改为自己写
+`ios/Runner/StoreKitBridge.swift`（StoreKit 1），Dart 侧 `NativeSubscriptionStore`
+走 `recorder/iap` 方法通道和 `recorder/iap/events` 事件通道。

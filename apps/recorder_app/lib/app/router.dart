@@ -6,6 +6,7 @@ import '../features/home/presentation/home_page.dart';
 import '../features/library/presentation/library_page.dart';
 import '../features/library/presentation/recording_detail_page.dart';
 import '../features/record/presentation/record_page.dart';
+import '../features/subscription/presentation/paywall_page.dart';
 import '../features/settings/presentation/settings_page.dart';
 import 'app_shell.dart';
 import 'routes.dart';
@@ -55,6 +56,11 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => RecordingDetailPage(
           recording: state.extra! as Recording,
         ),
+      ),
+      // 订阅页同理，盖在导航之上；买完 pop(true) 回到原来的操作继续。
+      GoRoute(
+        path: AppRoutes.paywall,
+        builder: (context, state) => const PaywallPage(),
       ),
     ],
   );

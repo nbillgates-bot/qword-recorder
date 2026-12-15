@@ -10,6 +10,8 @@ import 'package:share_plus/share_plus.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../../app/providers.dart';
+import '../../../app/routes.dart';
+import '../../subscription/application/subscription_controller.dart';
 import '../../../l10n/strings_ext.dart';
 import '../../../shared/recording_kind_ui.dart';
 import '../../../shared/recording_tile.dart';
@@ -152,15 +154,28 @@ class _RecordingDetailPageState extends ConsumerState<RecordingDetailPage> {
     });
   }
 
+  /// 保存到相册是会员功能：未订阅先引导订阅，买完回来接着存。
   Future<void> _saveToGallery() async {
     final s = context.s;
+    if (!ref.read(isSubscribedProvider)) {
+      final bought = await context.push<bool>(AppRoutes.paywall);
+      if (bought != true) return;
+    }
     await _run(() async {
       final path = _localPathFor(_current);
       if (path == null || !File(path).existsSync()) return s.videoFileMissing;
-      final granted = await Gal.requestAccess();
-      if (!granted) return s.videoSaveFailed;
-      await Gal.putVideo(path, album: s.appName);
-      return s.videoSavedToGallery;
+      try {
+        // 必须带相册名（album）：用户要在系统相册里一眼找到举证视频。
+        // 这要求 iOS 的 NSPhotoLibraryUsageDescription，缺了会被系统直接杀进程。
+        await Gal.putVideo(path, album: s.appName);
+        return s.videoSavedToGallery;
+      } on GalException catch (e) {
+        return switch (e.type) {
+          GalExceptionType.accessDenied => s.videoSavePermissionDenied,
+          GalExceptionType.notEnoughSpace => s.videoSaveNoSpace,
+          _ => s.videoSaveFailed,
+        };
+      }
     });
   }
 

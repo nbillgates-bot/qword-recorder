@@ -5,6 +5,7 @@ import UIKit
 @main
 @objc class AppDelegate: FlutterAppDelegate {
   private var recorder: RecorderController?
+  private var storeKit: StoreKitBridge?
 
   override func application(
     _ application: UIApplication,
@@ -39,6 +40,17 @@ import UIKit
         let cmd = (note.userInfo?["command"] as? String) ?? ""
         deepLinkChannel.invokeMethod("open", arguments: "qwordrec://\(cmd)")
       }
+
+      // 内购：自己写的 StoreKit 桥接。见 StoreKitBridge.swift 顶部说明。
+      let iap = StoreKitBridge(messenger: controller.binaryMessenger)
+      iap.attach()
+      iap.attachEvents(
+        FlutterEventChannel(
+          name: "recorder/iap/events",
+          binaryMessenger: controller.binaryMessenger
+        )
+      )
+      storeKit = iap
 
       previewChannel.setMethodCallHandler { [weak instance] call, result in
         switch call.method {

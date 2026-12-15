@@ -21,6 +21,9 @@ abstract final class AppRoutes {
 
   /// 录像详情（播放）。全屏页，不占导航分支，返回时回到来的那一页。
   static const recordingDetail = '/recording';
+
+  /// 订阅页。保存到相册等会员能力前置拦截，购买成功返回 true。
+  static const paywall = '/paywall';
 }
 
 /// 底部/侧边导航的序号，必须与 router.dart 里 branches 的顺序一致。

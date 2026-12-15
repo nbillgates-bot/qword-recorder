@@ -9,6 +9,7 @@ import 'package:rec_data/rec_data.dart';
 import 'app/app.dart';
 import 'app/demo_seed.dart';
 import 'app/providers.dart';
+import 'features/subscription/application/subscription_controller.dart';
 
 /// 启动初始化：打开数据库、准备设备 ID、首次启动灌入演示数据。
 /// 失败时仍启动 App，界面会显示空数据，不会白屏。
@@ -75,6 +76,10 @@ Future<void> main() async {
       documentsPathProvider.overrideWithValue(documentsPath),
     ],
   );
+
+  // 订阅要先于界面建立：上一次会话没走完的交易会在启动时从商店推回来，
+  // 等页面打开才监听就会漏掉，用户付了钱却仍是免费用户。
+  container.read(subscriptionProvider);
 
   const link = MethodChannel('recorder/deeplink');
   link.setMethodCallHandler((call) async {

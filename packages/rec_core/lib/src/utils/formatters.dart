@@ -24,6 +24,12 @@ String formatFullDateTime(DateTime t) {
       '${_two(l.hour)}:${_two(l.minute)}:${_two(l.second)}';
 }
 
+/// 只到日的日期（本地时区）：yyyy-MM-dd。订阅有效期这类到期日用它。
+String formatDate(DateTime t) {
+  final l = t.toLocal();
+  return '${l.year}-${_two(l.month)}-${_two(l.day)}';
+}
+
 /// 文件大小格式化，按 1024 进位，保留 1 位小数（B 不保留）。
 String formatBytes(int bytes) {
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];

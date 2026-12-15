@@ -101,7 +101,14 @@
 | `RecordingSettings` / `recordingSettingsProvider` | shared/recording_settings.dart | 清晰度、无操作自动结束 |
 | `RecordController` / `RecordSessionState` / `RecordPhase` | features/record/application/record_controller.dart | 全自动录制流程：进页面即开录 → 识别单号补水印 → 换单自动切段；`restart()` 再录一单 |
 | `context.s` / `AppStrings` | l10n/ | 文案（禁止页面硬编码文字） |
-| `AppRoutes` / `AppTabs` | app/routes.dart | 路由常量、`recordWith(kind)`、`libraryWith(keyword)`、`libraryScan`、`recordingDetail`；导航序号 |
+| `AppRoutes` / `AppTabs` | app/routes.dart | 路由常量、`recordWith(kind)`、`libraryWith(keyword)`、`libraryScan`、`recordingDetail`、`paywall`；导航序号 |
+| `SubscriptionPlan` | features/subscription/domain/subscription_plan.dart | 月/季/年三档，商品 ID 与 App Store Connect 必须一致 |
+| `SubscriptionStatus` | features/subscription/domain/subscription_status.dart | 会员状态：按 `expiresAt` 判有效，不存第二份 bool |
+| `SubscriptionStore` / `SubscriptionOffer` / `PurchaseEvent` | features/subscription/domain/subscription_store.dart | 商店抽象；第三方类型不外泄到业务层 |
+| `NativeSubscriptionStore` | features/subscription/application/native_subscription_store.dart | 走 StoreKit 桥接的实现（`recorder/iap`） |
+| `SubscriptionController` / `subscriptionProvider` / `isSubscribedProvider` / `lastPurchaseEventProvider` | features/subscription/application/subscription_controller.dart | 订阅状态、落盘、购买结果发布 |
+| `PaywallPage` | features/subscription/presentation/paywall_page.dart | 三档价格 + 恢复购买；买成 `pop(true)` 让原操作继续 |
+| `StoreKitBridge` | ios/Runner/StoreKitBridge.swift | 原生内购桥接（StoreKit 1），查商品/买/恢复/事件上报 |
 
 ## recorder_app/app/providers.dart（依赖注入点）
 
