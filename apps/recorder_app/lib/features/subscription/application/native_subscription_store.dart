@@ -86,11 +86,32 @@ class NativeSubscriptionStore implements SubscriptionStore {
   Future<void> restore() async {
     restoreFinished = false;
     try {
-      await _methods.invokeMethod<void>('restore');
+      // 原生侧等 AppStore.sync() + 权益查询都做完才返回，所以返回即可读状态，
+      // 不需要页面再猜一个延时。
+      await _methods.invokeMethod<Object?>('restore');
     } on Object catch (e) {
       _events_.add(PurchaseEvent(PurchaseEventKind.failed, message: '$e'));
       restoreFinished = true;
     }
+  }
+
+  @override
+  Future<StoreEntitlement?> currentEntitlement() async {
+    final raw = await _methods.invokeMapMethod<String, Object?>(
+      'currentEntitlement',
+    );
+    if (raw == null) return null;
+    final id = raw['productId'] as String?;
+    final plan = id == null ? null : SubscriptionPlan.fromProductId(id);
+    final expires = _parseDate(raw['expiresAt']);
+    if (plan == null || expires == null) return null;
+    return StoreEntitlement(plan: plan, expiresAt: expires);
+  }
+
+  DateTime? _parseDate(Object? raw) {
+    // 原生一律给 ISO8601（带时区）。Dart 的 parse 直接认。
+    if (raw is String && raw.isNotEmpty) return DateTime.tryParse(raw);
+    return null;
   }
 
   void _onNativeEvent(Object? raw) {
@@ -98,14 +119,27 @@ class NativeSubscriptionStore implements SubscriptionStore {
     if (raw['type'] != 'iap') return;
     final productId = raw['productId'] as String?;
     final plan = productId == null ? null : SubscriptionPlan.fromProductId(productId);
+    final expiresAt = _parseDate(raw['expiresAt']);
     switch (raw['status']) {
       case 'pending':
         _events_.add(PurchaseEvent(PurchaseEventKind.pending, plan: plan));
       case 'purchased':
       case 'restored':
+      // StoreKit 2 的续期变更：订阅续上了，到期时间往后推。
+      case 'updated':
         if (plan != null) {
-          _events_.add(PurchaseEvent(PurchaseEventKind.granted, plan: plan));
+          _events_.add(PurchaseEvent(
+            PurchaseEventKind.granted,
+            plan: plan,
+            expiresAt: expiresAt,
+          ));
         }
+      case 'canceled':
+        _events_.add(PurchaseEvent(PurchaseEventKind.canceled, plan: plan));
+      // 退款撤销、自然过期：商店说没有权益了，立刻收回。
+      case 'revoked':
+      case 'expired':
+        _events_.add(PurchaseEvent(PurchaseEventKind.revoked, plan: plan));
       case 'failed':
         _events_.add(PurchaseEvent(
           PurchaseEventKind.failed,

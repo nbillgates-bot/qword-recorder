@@ -24,6 +24,10 @@ abstract final class AppRoutes {
 
   /// 订阅页。保存到相册等会员能力前置拦截，购买成功返回 true。
   static const paywall = '/paywall';
+
+  /// 隐私政策 / 用户协议。App 内自带，订阅页底部可随时打开。
+  static const privacy = '/privacy';
+  static const terms = '/terms';
 }
 
 /// 底部/侧边导航的序号，必须与 router.dart 里 branches 的顺序一致。

@@ -13,9 +13,6 @@ import '../../../shared/recording_settings.dart';
 import '../../subscription/application/subscription_controller.dart';
 import '../application/storage_cleanup.dart';
 
-/// 后续改为从 package_info 读取。
-const _appVersion = '0.1.0';
-
 class SettingsPage extends ConsumerWidget {
   const SettingsPage({super.key});
 
@@ -25,6 +22,11 @@ class SettingsPage extends ConsumerWidget {
     final operatorName = ref.watch(operatorNameProvider);
     final settings = ref.watch(recordingSettingsProvider);
     final status = ref.watch(subscriptionProvider);
+    // 取不到（单元测试里没有插件）就留空，不显示假版本号。
+    final appVersion = switch (ref.watch(appVersionProvider)) {
+      AsyncData(:final value) => value,
+      _ => '',
+    };
     final isActive = status.isActiveAt(DateTime.now());
     final notifier = ref.read(recordingSettingsProvider.notifier);
     const gap = SizedBox(height: AppSpacing.lg);
@@ -166,7 +168,7 @@ class SettingsPage extends ConsumerWidget {
                     RecListTile(
                       title: s.settingsVersion,
                       leading: const RecIconBadge(icon: Icons.info_outline_rounded),
-                      trailing: const _ValueText(_appVersion),
+                      trailing: _ValueText(appVersion),
                     ),
                   ],
                 ),

@@ -110,7 +110,16 @@ class _RecordPreviewState extends ConsumerState<RecordPreview> {
               Positioned(
                 top: AppSpacing.md,
                 left: AppSpacing.md,
-                child: _StatusBadge(state: recorder),
+                right: AppSpacing.md,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _StatusBadge(state: recorder),
+                    const SizedBox(height: AppSpacing.xs),
+                    const _PreviewHint(),
+                  ],
+                ),
               ),
               // 录制中不再叠这一层：原生已经把同样的水印烧进帧里了，
               // 而且烧水印后的帧就是拿去显示的那一帧，屏幕上已经有一份。
@@ -288,6 +297,26 @@ class _BoxPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_BoxPainter old) => old.box != box;
+}
+
+/// 画面顶部的小字说明：连续录像已开启、扫到新面单自动开新录像。
+/// 字号比正文小一档，带阴影保证在亮画面（面单白底）上也看得清。
+class _PreviewHint extends StatelessWidget {
+  const _PreviewHint();
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Text(
+      context.s.recordPreviewHint,
+      style: AppTextStyles.caption.copyWith(
+        fontSize: 11,
+        height: 1.3,
+        color: c.onPreview.withValues(alpha: 0.85),
+        shadows: [Shadow(color: c.preview, blurRadius: 4)],
+      ),
+    );
+  }
 }
 
 class _StatusBadge extends StatelessWidget {

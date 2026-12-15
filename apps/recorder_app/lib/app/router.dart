@@ -3,6 +3,8 @@ import 'package:go_router/go_router.dart';
 import 'package:rec_core/rec_core.dart';
 
 import '../features/home/presentation/home_page.dart';
+import '../features/legal/domain/legal_document.dart';
+import '../features/legal/presentation/legal_page.dart';
 import '../features/library/presentation/library_page.dart';
 import '../features/library/presentation/recording_detail_page.dart';
 import '../features/record/presentation/record_page.dart';
@@ -61,6 +63,17 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: AppRoutes.paywall,
         builder: (context, state) => const PaywallPage(),
+      ),
+      // 法律文本：从订阅页底部进来，读完返回。
+      GoRoute(
+        path: AppRoutes.privacy,
+        builder: (context, state) =>
+            const LegalPage(document: LegalDocument.privacy),
+      ),
+      GoRoute(
+        path: AppRoutes.terms,
+        builder: (context, state) =>
+            const LegalPage(document: LegalDocument.terms),
       ),
     ],
   );

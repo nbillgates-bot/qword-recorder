@@ -38,6 +38,9 @@ class _Store implements SubscriptionStore {
   Future<void> restore() async {}
 
   @override
+  Future<StoreEntitlement?> currentEntitlement() async => null;
+
+  @override
   void dispose() {}
 }
 

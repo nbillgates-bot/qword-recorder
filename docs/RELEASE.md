@@ -103,5 +103,9 @@ GitHub 私有仓库每月 2000 分钟，macOS runner 按 **10 倍**计费，实�
 ## 已知限制
 
 - 本机无法出 iOS 包，所有 iOS 发布走云端
+- 订阅权益以 App Store 交易为准（StoreKit 2，`currentEntitlements` + `Transaction.updates`），
+  但没有服务端收据校验：越狱设备伪造本地回执仍可能骗过判断，需要服务端时再补
+- 隐私政策 / 用户协议在 App 内（`/privacy`、`/terms`），App Store Connect 的
+  「隐私政策网址」仍需填一个公网地址，否则提交审核会被拦
 - 上传要求 Xcode 26 / iOS 26 SDK（Apple 2026 年 4 月起的规定）
 - 首次构建若报 `altool` 相关错误，可改用 `xcrun notarytool` 或 Transporter

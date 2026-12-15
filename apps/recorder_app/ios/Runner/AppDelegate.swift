@@ -6,6 +6,7 @@ import UIKit
 @objc class AppDelegate: FlutterAppDelegate {
   private var recorder: RecorderController?
   private var storeKit: StoreKitBridge?
+  private var photoSaver: PhotoSaverBridge?
 
   override func application(
     _ application: UIApplication,
@@ -51,6 +52,11 @@ import UIKit
         )
       )
       storeKit = iap
+
+      // 保存到相册：自己走 PhotoKit，能如实回报「权限不足 / 只选了部分照片」。
+      let photos = PhotoSaverBridge(messenger: controller.binaryMessenger)
+      photos.attach()
+      photoSaver = photos
 
       previewChannel.setMethodCallHandler { [weak instance] call, result in
         switch call.method {

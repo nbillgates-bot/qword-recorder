@@ -15,14 +15,31 @@ final class SubscriptionOffer {
   final double rawPrice;
 }
 
-enum PurchaseEventKind { pending, granted, canceled, failed }
+/// 商店确认的当前权益。到期时间来自 App Store 的交易本身，
+/// 不是本地按天数推算——续期、退款都靠它对齐。
+final class StoreEntitlement {
+  const StoreEntitlement({required this.plan, required this.expiresAt});
+
+  final SubscriptionPlan plan;
+  final DateTime expiresAt;
+}
+
+enum PurchaseEventKind { pending, granted, canceled, failed, revoked }
 
 /// 购买结果。商店是异步的，真正的结果从这个事件流回来。
 final class PurchaseEvent {
-  const PurchaseEvent(this.kind, {this.plan, this.message});
+  const PurchaseEvent(
+    this.kind, {
+    this.plan,
+    this.message,
+    this.expiresAt,
+  });
 
   final PurchaseEventKind kind;
   final SubscriptionPlan? plan;
+
+  /// 商店给的到期时间。为空时才退回按档位天数本地推算。
+  final DateTime? expiresAt;
 
   /// 失败原因（商店原文），只用于展示和排查。
   final String? message;
@@ -43,6 +60,10 @@ abstract class SubscriptionStore {
 
   /// 恢复已购买的订阅（换机、重装后使用）。
   Future<void> restore();
+
+  /// 向商店核对当前权益。返回 null 表示商店明确回答「没有有效订阅」；
+  /// 抛异常表示问不到（离线、通道异常），调用方应保留本地状态。
+  Future<StoreEntitlement?> currentEntitlement();
 
   /// 购买结果事件流。
   Stream<PurchaseEvent> get events;

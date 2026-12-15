@@ -16,9 +16,11 @@ final class SubscriptionStatus {
     return until.isAfter(now);
   }
 
+  /// 商店给了到期时间就用它，这是唯一权威的值。
+  static SubscriptionStatus until(SubscriptionPlan p, DateTime expiry) =>
+      SubscriptionStatus(plan: p, expiresAt: expiry);
+
+  /// 商店没给到期时间时的兜底：按档位天数从某一刻起算。
   SubscriptionStatus granted(SubscriptionPlan p, DateTime from) =>
-      SubscriptionStatus(
-        plan: p,
-        expiresAt: from.add(Duration(days: p.days)),
-      );
+      until(p, from.add(Duration(days: p.days)));
 }

@@ -2,9 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:rec_core/rec_core.dart';
 import 'package:rec_ui/rec_ui.dart';
 
+import '../../../app/routes.dart';
 import '../../../l10n/app_strings.dart';
 import '../../../l10n/strings_ext.dart';
 import '../application/subscription_controller.dart';
@@ -35,6 +37,8 @@ class _PaywallPageState extends ConsumerState<PaywallPage> {
   }
 
   Future<void> _loadOffers() async {
+    // 进页面先按商店对一次权益，显示的到期时间才不会过期。
+    unawaited(ref.read(subscriptionProvider.notifier).refreshEntitlement());
     final offers =
         await ref.read(subscriptionProvider.notifier).offers();
     if (!mounted) return;
@@ -69,6 +73,7 @@ class _PaywallPageState extends ConsumerState<PaywallPage> {
       PurchaseEventKind.canceled => s.proCanceled,
       PurchaseEventKind.failed => s.proFailed,
       PurchaseEventKind.pending => s.proPending,
+      PurchaseEventKind.revoked => s.proRevoked,
     };
     setState(() => _notice = message);
     // 买成功就退回去，用户原来要做的操作（保存到相册）接着走。
@@ -83,9 +88,8 @@ class _PaywallPageState extends ConsumerState<PaywallPage> {
       _busy = true;
       _notice = null;
     });
+    // 原生侧等系统同步和权益查询都做完才返回，这里不用再猜延时。
     await ref.read(subscriptionProvider.notifier).restore();
-    if (!mounted) return;
-    await Future<void>.delayed(const Duration(seconds: 2));
     if (!mounted) return;
     final active = ref.read(isSubscribedProvider);
     setState(() {
@@ -164,7 +168,26 @@ class _PaywallPageState extends ConsumerState<PaywallPage> {
                   textAlign: TextAlign.center,
                   style: AppTextStyles.caption.copyWith(color: c.textMuted),
                 ),
-                const SizedBox(height: AppSpacing.md),
+                const SizedBox(height: AppSpacing.xs),
+                // App Store 对自动续期订阅的硬性要求：订阅页要能直接读到
+                // 隐私政策和用户协议（EULA）。
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: AppSpacing.sm,
+                  children: [
+                    RecButton(
+                      label: s.legalPrivacy,
+                      variant: RecButtonVariant.text,
+                      onPressed: () => context.push(AppRoutes.privacy),
+                    ),
+                    RecButton(
+                      label: s.legalTerms,
+                      variant: RecButtonVariant.text,
+                      onPressed: () => context.push(AppRoutes.terms),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.xs),
                 RecButton(
                   label: s.proRestore,
                   variant: RecButtonVariant.text,

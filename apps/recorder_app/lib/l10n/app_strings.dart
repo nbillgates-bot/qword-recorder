@@ -27,7 +27,7 @@ final class AppStrings {
   String get summaryShipment => '发';
   String get summaryReturn => '退';
   String get startShipment => '开始发货录像';
-  String get startReturn => '开始收货拆包录像';
+  String get startReturn => '开始收货录像';
   String get startShipmentHint => '点击开始全自动录制打包视频，自动识别单号并保存视频';
   String get startReturnHint => '点击开始全自动录制拆包视频，自动识别单号并保存视频';
   String get recentRecordings => '最近录像';
@@ -54,6 +54,7 @@ final class AppStrings {
   String get recordReady => '等待面单';
   String get recordRecording => '录制中';
   String get recordIdleHint => '把快递面单条码对准镜头，识别到单号后自动开始录制';
+  String get recordPreviewHint => '连续录像已经开启，摄像头识别到新面单条码自动开始新录像，支持所有大陆面单号';
   String get recordWaitingHint => '面单贴近日镜头，识别到单号即自动开录';
   String get recordAutoSplitHint => '换下一个包裹时，扫到新面单会自动结束上一单并开始录新的一单';
   String get recordModeLocked => '录制中不能切换模式';
@@ -119,6 +120,8 @@ final class AppStrings {
   String get videoSavedToGallery => '已保存到相册';
   String get videoSaveFailed => '保存失败';
   String get videoSavePermissionDenied => '没有相册权限，请到系统设置里允许“收发录”添加照片';
+  String get videoSaveLimited =>
+      '视频已保存，但没能放进“收发录”相册：系统里只允许访问部分照片。到「设置 > 收发录 > 照片」改成「所有照片」后再存一次，相册里就能直接找到';
   String get videoSaveNoSpace => '手机存储空间不足，无法保存到相册';
   String get videoShareFailed => '分享失败';
   String get videoMarkedDisputed => '已标记为纠纷';
@@ -150,7 +153,89 @@ final class AppStrings {
   String get proPaywallMessage => '录像是本机证据，导出到相册方便随时出示。订阅 Pro 即可一键保存。';
   String get proRestored => '已恢复购买';
   String get proNothingToRestore => '没有找到可恢复的购买';
-  String get proTerms => '订阅会自动续期，可在系统设置里随时取消。';
+  String get proRevoked => '订阅已失效（已退款或已到期），会员功能已关闭';
+  String get proTerms =>
+      '订阅会自动续期：除非在当前订阅期结束前 24 小时取消，否则会自动扣费续订。'
+      '费用从你的 Apple ID 账户扣除，可随时在「设置 > Apple ID > 订阅」里管理或取消。';
+  String get legalPrivacy => '隐私政策';
+  String get legalTerms => '用户协议';
+  String get legalFooter => '最近更新：2026 年 12 月。有问题请联系 support@qword.com。';
+
+  /// 隐私政策分节。长文按节拆开，手机上才好读。
+  List<({String title, String body})> get privacySections => const [
+        (
+          title: '我们只留取证需要的东西',
+          body: 'App 会记录快递单号、录像时间和视频文件本身。'
+              '面单上的收件人姓名、电话、地址一律不采集、不保存，识别时也不做文字识别，只读条码里的单号。',
+        ),
+        (
+          title: '视频存在你手机上',
+          body: '录像只写在本机的 App 目录里，不会自动上传到任何服务器，也不经过我们的服务器。'
+              '只有你自己点「保存到相册」或「分享」时，视频才会离开本机，目标由你选择。',
+        ),
+        (
+          title: '用到的系统权限',
+          body: '相机：录制打包/拆包过程。'
+              '麦克风：同步录下现场声音，还原当时对话。'
+              '相册（仅新增）：把举证视频放进系统相册的“收发录”相册。'
+              '以上权限都可以在系统设置里随时关闭，关闭后对应的功能不可用，其他功能不受影响。',
+        ),
+        (
+          title: '订阅与支付',
+          body: '订阅由 Apple 的内购系统处理，我们不接触、也不保存你的支付信息。'
+              '我们只能拿到“某个商品当前是否有效、到期时间”这类权益信息，用它判断能否保存到相册。',
+        ),
+        (
+          title: '没有广告和第三方追踪',
+          body: 'App 不接入广告 SDK，不做用户画像，不把使用数据卖给任何人。'
+              '视频指纹（SHA-256）只在本机计算并记录，用于证明视频未被改动。',
+        ),
+        (
+          title: '删除与保留',
+          body: '在证据库里删除一段录像，会连同视频文件一起从本机删除，无法恢复。'
+              '卸载 App 会带走全部本机数据（包括已保存的录像记录，但不会删除你已经存进系统相册的那份）。',
+        ),
+        (
+          title: '联系我们',
+          body: '隐私相关问题发邮件到 support@qword.com。',
+        ),
+      ];
+
+  /// 用户协议分节。
+  List<({String title, String body})> get termsSections => const [
+        (
+          title: '服务内容',
+          body: '「收发录」是一款本机运行的录像取证工具：识别面单条码后自动录制打包、拆包过程，'
+              '把视频按单号保存，方便在售后纠纷中出示。录像由你的设备产生，我们不参与、也无法干预录制内容。',
+        ),
+        (
+          title: '订阅与自动续期',
+          body: '保存到相册是会员功能，提供按月、按季度、按年三档订阅。'
+              '订阅会自动续期：除非在当前订阅期结束前 24 小时取消，否则 Apple 会自动扣费续订。'
+              '费用从你的 Apple ID 账户扣除，可随时在「设置 > Apple ID > 订阅」里查看、管理或取消。'
+              '取消后，已付费用对应的剩余有效期仍然有效。',
+        ),
+        (
+          title: '退款',
+          body: '退款由 Apple 按 App Store 的规则处理，我们无权直接退款。'
+              '如需申请，请到 reportaproblem.apple.com 提交。',
+        ),
+        (
+          title: '使用规范',
+          body: '你承诺只把本 App 用于合法用途：录制自己的经营过程、保留真实交易证据。'
+              '不得用它偷拍他人隐私、伪造证据或从事违法活动。因违法使用产生的后果由使用者承担。',
+        ),
+        (
+          title: '数据与风险提示',
+          body: '录像只存在本机，手机丢失、损坏、卸载 App 或被系统清理都可能造成录像丢失。'
+              '重要录像请及时「保存到相册」或分享备份。我们不承担因未备份导致证据丢失的责任。',
+        ),
+        (
+          title: '协议变更',
+          body: '功能或规则调整时我们会更新本协议，并在 App 内展示最新版本。'
+              '继续使用即视为接受更新后的协议。有疑问请联系 support@qword.com。',
+        ),
+      ];
 
   // 设置
   String get settingsSubscription => '会员订阅';

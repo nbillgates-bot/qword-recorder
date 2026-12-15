@@ -101,16 +101,20 @@
 | `RecordingSettings` / `recordingSettingsProvider` | shared/recording_settings.dart | 清晰度、无操作自动结束 |
 | `RecordController` / `RecordSessionState` / `RecordPhase` | features/record/application/record_controller.dart | 全自动录制流程：进页面即开录 → 识别单号补水印 → 换单自动切段；`restart()` 再录一单 |
 | `context.s` / `AppStrings` | l10n/ | 文案（禁止页面硬编码文字） |
-| `AppRoutes` / `AppTabs` | app/routes.dart | 路由常量、`recordWith(kind)`、`libraryWith(keyword)`、`libraryScan`、`recordingDetail`、`paywall`；导航序号 |
+| `AppRoutes` / `AppTabs` | app/routes.dart | 路由常量、`recordWith(kind)`、`libraryWith(keyword)`、`libraryScan`、`recordingDetail`、`paywall`、`privacy`、`terms`；导航序号 |
 | `SubscriptionPlan` | features/subscription/domain/subscription_plan.dart | 月/季/年三档，商品 ID 与 App Store Connect 必须一致 |
 | `SubscriptionStatus` | features/subscription/domain/subscription_status.dart | 会员状态：按 `expiresAt` 判有效，不存第二份 bool |
-| `SubscriptionStore` / `SubscriptionOffer` / `PurchaseEvent` | features/subscription/domain/subscription_store.dart | 商店抽象；第三方类型不外泄到业务层 |
+| `SubscriptionStore` / `SubscriptionOffer` / `PurchaseEvent` / `StoreEntitlement` | features/subscription/domain/subscription_store.dart | 商店抽象；`StoreEntitlement` 是商店确认的权益（真实到期时间），第三方类型不外泄到业务层 |
 | `NativeSubscriptionStore` | features/subscription/application/native_subscription_store.dart | 走 StoreKit 桥接的实现（`recorder/iap`） |
-| `SubscriptionController` / `subscriptionProvider` / `isSubscribedProvider` / `lastPurchaseEventProvider` | features/subscription/application/subscription_controller.dart | 订阅状态、落盘、购买结果发布 |
+| `SubscriptionController` / `subscriptionProvider` / `isSubscribedProvider` / `lastPurchaseEventProvider` | features/subscription/application/subscription_controller.dart | 订阅状态、落盘、购买结果发布；`refreshEntitlement()` 按商店权益对齐到期时间 |
 | `PaywallPage` | features/subscription/presentation/paywall_page.dart | 三档价格 + 恢复购买；买成 `pop(true)` 让原操作继续 |
-| `StoreKitBridge` | ios/Runner/StoreKitBridge.swift | 原生内购桥接（StoreKit 1），查商品/买/恢复/事件上报 |
+| `StoreKitBridge` | ios/Runner/StoreKitBridge.swift | 原生内购桥接（StoreKit 2）：查商品/买/恢复/权益查询/事件上报，到期时间与退款撤销以交易为准 |
+| `PhotoSaver` / `PhotoSaveOutcome` / `photoSaverProvider` | features/library/application/photo_saver.dart | 保存视频到相册；iOS 走 PhotoKit 桥接，其它平台走 gal；结果区分已存/只选了部分照片/无权限/空间不足 |
+| `PhotoSaverBridge` | ios/Runner/PhotoSaver.swift | 原生相册保存（通道 `recorder/photos`）：授权分级、建相册、回查 asset 是否真的入库 |
+| `LegalPage` / `LegalDocument` | features/legal/ | App 内隐私政策 / 用户协议，订阅页底部可随时打开；路由 `/privacy`、`/terms` |
+| `appVersionProvider` | app/providers.dart | 安装包版本号（package_info_plus），设置页「版本」用它 |
 
 ## recorder_app/app/providers.dart（依赖注入点）
 
-`clockProvider`、`deviceIdProvider`、`recordingRepositoryProvider`、`recorderProvider`、`searchRecordingsProvider`、`dashboardStatsUseCaseProvider`、`recordingChangesProvider`、`deviceStorageProvider`、`operatorNameProvider`、`demoScanProvider`。
+`clockProvider`、`deviceIdProvider`、`recordingRepositoryProvider`、`recorderProvider`、`searchRecordingsProvider`、`dashboardStatsUseCaseProvider`、`recordingChangesProvider`、`deviceStorageProvider`、`operatorNameProvider`、`demoScanProvider`、`appVersionProvider`。
 替换为 SQLite / 真实录制器时只改这里。

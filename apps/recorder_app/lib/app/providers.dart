@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:rec_core/rec_core.dart';
 import 'package:rec_data/rec_data.dart';
 import 'package:rec_recorder/rec_recorder.dart';
@@ -133,6 +134,17 @@ final recordingChangesProvider = StreamProvider<int>((ref) {
       .watch(recordingRepositoryProvider)
       .watchChanges()
       .map((_) => ++count);
+});
+
+/// 安装包版本号（pubspec 的 version 会写进 Info.plist / build.gradle）。
+/// 取不到时返回空串——单元测试等没有插件的环境不该因此报错。
+final appVersionProvider = FutureProvider<String>((ref) async {
+  try {
+    final info = await PackageInfo.fromPlatform();
+    return '${info.version} (${info.buildNumber})';
+  } on Object {
+    return '';
+  }
 });
 
 /// 设备存储。真实值后续由平台通道读取，现在先用固定的演示数据。

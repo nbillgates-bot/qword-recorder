@@ -17,7 +17,7 @@ import 'widgets/record_preview.dart';
 class RecordPage extends ConsumerStatefulWidget {
   const RecordPage({super.key, this.initialKind});
 
-  /// 从首页“开始发货打包录像 / 开始退货拆包录像”进入时带入的模式。
+  /// 从首页“开始发货录像 / 开始收货录像”进入时带入的模式。
   final RecordingKind? initialKind;
 
   @override

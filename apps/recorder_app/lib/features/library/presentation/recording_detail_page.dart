@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:gal/gal.dart';
 import 'package:go_router/go_router.dart';
 import 'package:rec_core/rec_core.dart';
 import 'package:rec_ui/rec_ui.dart';
@@ -16,6 +15,7 @@ import '../../../shared/recording_kind_ui.dart';
 import '../../../shared/recording_tile.dart';
 import '../../subscription/application/subscription_controller.dart';
 import '../application/detail_providers.dart';
+import '../application/photo_saver.dart';
 
 /// 录像详情：进来即自动播放，下面挂单号的全部片段和操作。
 ///
@@ -164,18 +164,19 @@ class _RecordingDetailPageState extends ConsumerState<RecordingDetailPage> {
     await _run(() async {
       final path = _localPathFor(_current);
       if (path == null || !File(path).existsSync()) return s.videoFileMissing;
-      try {
-        // 必须带相册名（album）：用户要在系统相册里一眼找到举证视频。
-        // 这要求 iOS 的 NSPhotoLibraryUsageDescription，缺了会被系统直接杀进程。
-        await Gal.putVideo(path, album: s.appName);
-        return s.videoSavedToGallery;
-      } on GalException catch (e) {
-        return switch (e.type) {
-          GalExceptionType.accessDenied => s.videoSavePermissionDenied,
-          GalExceptionType.notEnoughSpace => s.videoSaveNoSpace,
-          _ => s.videoSaveFailed,
-        };
-      }
+      // 必须带相册名（album）：用户要在系统相册里一眼找到举证视频。
+      // 这要求 iOS 的 NSPhotoLibraryUsageDescription，缺了会被系统直接杀进程。
+      final outcome = await ref
+          .read(photoSaverProvider)
+          .saveVideo(path, album: s.appName);
+      return switch (outcome) {
+        PhotoSaveOutcome.saved => s.videoSavedToGallery,
+        PhotoSaveOutcome.limited => s.videoSaveLimited,
+        PhotoSaveOutcome.denied => s.videoSavePermissionDenied,
+        PhotoSaveOutcome.missing => s.videoFileMissing,
+        PhotoSaveOutcome.noSpace => s.videoSaveNoSpace,
+        PhotoSaveOutcome.failed => s.videoSaveFailed,
+      };
     });
   }
 
