@@ -130,8 +130,8 @@ final class AppStrings {
 
   // 订阅
   String get proTitle => '收发录 Pro';
-  String get proSubtitle => '保存到相册是会员功能';
-  String get proFeatureSave => '把举证视频保存到系统相册';
+  String get proSubtitle => '保存到相册、分享是会员功能';
+  String get proFeatureSave => '把举证视频保存到系统相册，或分享到微信';
   String get proFeatureKeep => '原始画质 + 视频指纹，随时可导出';
   String get proFeatureSupport => '支持小团队长期留证';
   String get proMonthly => '按月';
@@ -144,13 +144,13 @@ final class AppStrings {
   String get proCurrentPlan => '当前订阅';
   String proExpiresAt(String date) => '有效期至 $date';
   String get proPending => '正在等待商店确认…';
-  String get proGranted => '订阅成功，现在可以保存到相册了';
+  String get proGranted => '订阅成功，会员功能已解锁';
   String get proCanceled => '已取消购买';
   String get proFailed => '购买失败，请稍后再试';
   String get proUnavailable => '当前设备不支持内购，或商品还未上架';
   String get proAlreadyActive => '你已经是会员';
-  String get proPaywallTitle => '订阅后才能保存到相册';
-  String get proPaywallMessage => '录像是本机证据，导出到相册方便随时出示。订阅 Pro 即可一键保存。';
+  String get proPaywallTitle => '订阅后才能保存和分享';
+  String get proPaywallMessage => '录像是本机证据，导出到相册或发给对方才能当证据用。订阅 Pro 即可保存和分享。';
   String get proRestored => '已恢复购买';
   String get proNothingToRestore => '没有找到可恢复的购买';
   String get proRevoked => '订阅已失效（已退款或已到期），会员功能已关闭';

@@ -9,11 +9,10 @@ import 'package:share_plus/share_plus.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../../app/providers.dart';
-import '../../../app/routes.dart';
 import '../../../l10n/strings_ext.dart';
 import '../../../shared/recording_kind_ui.dart';
 import '../../../shared/recording_tile.dart';
-import '../../subscription/application/subscription_controller.dart';
+import '../../subscription/application/subscription_gate.dart';
 import '../application/detail_providers.dart';
 import '../application/photo_saver.dart';
 
@@ -157,10 +156,8 @@ class _RecordingDetailPageState extends ConsumerState<RecordingDetailPage> {
   /// 保存到相册是会员功能：未订阅先引导订阅，买完回来接着存。
   Future<void> _saveToGallery() async {
     final s = context.s;
-    if (!ref.read(isSubscribedProvider)) {
-      final bought = await context.push<bool>(AppRoutes.paywall);
-      if (bought != true) return;
-    }
+    if (!await ensureSubscribed(context, ref)) return;
+    if (!mounted) return;
     await _run(() async {
       final path = _localPathFor(_current);
       if (path == null || !File(path).existsSync()) return s.videoFileMissing;
@@ -180,7 +177,7 @@ class _RecordingDetailPageState extends ConsumerState<RecordingDetailPage> {
     });
   }
 
-  /// 分享给微信、钉钉、邮件等。
+  /// 分享给微信、钉钉、邮件等（会员功能）。
   ///
   /// 走系统分享面板，装了微信就会出现在里面——不接微信 SDK，也就不需要 AppID
   /// 和后台配置。三件事之前没做，导致点了像没反应：
@@ -189,6 +186,9 @@ class _RecordingDetailPageState extends ConsumerState<RecordingDetailPage> {
   ///   3. 分享被系统拒掉时返回 null，页面什么都不提示。
   Future<void> _share() async {
     final s = context.s;
+    // 分享也是会员功能：未订阅先走同一个订阅入口，买成回来接着分享。
+    if (!await ensureSubscribed(context, ref)) return;
+    if (!mounted) return;
     final path = _localPathFor(_current);
     if (path == null || !File(path).existsSync()) {
       _toast(s.videoFileMissing);

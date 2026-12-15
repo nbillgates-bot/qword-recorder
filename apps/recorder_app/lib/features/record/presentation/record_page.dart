@@ -141,21 +141,22 @@ class _RecordPageState extends ConsumerState<RecordPage> {
 class _RecordHintBar extends StatelessWidget implements PreferredSizeWidget {
   const _RecordHintBar();
 
+  /// 两行 11 号字刚好放下，不额外留白——它紧贴在标题下面，不是独立的一块。
   @override
-  Size get preferredSize => const Size.fromHeight(44);
+  Size get preferredSize => const Size.fromHeight(32);
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     return Padding(
       padding: const EdgeInsets.fromLTRB(
-        AppSpacing.lg,
+        AppSpacing.lg + AppSpacing.sm,
         0,
         AppSpacing.lg,
-        AppSpacing.sm,
+        0,
       ),
       child: Align(
-        alignment: Alignment.centerLeft,
+        alignment: Alignment.topLeft,
         child: Text(
           context.s.recordPreviewHint,
           maxLines: 2,

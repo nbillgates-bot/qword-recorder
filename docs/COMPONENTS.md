@@ -108,6 +108,7 @@
 | `NativeSubscriptionStore` | features/subscription/application/native_subscription_store.dart | 走 StoreKit 桥接的实现（`recorder/iap`） |
 | `SubscriptionController` / `subscriptionProvider` / `isSubscribedProvider` / `lastPurchaseEventProvider` | features/subscription/application/subscription_controller.dart | 订阅状态、落盘、购买结果发布；`refreshEntitlement()` 按商店权益对齐到期时间 |
 | `PaywallPage` | features/subscription/presentation/paywall_page.dart | 三档价格 + 恢复购买；买成 `pop(true)` 让原操作继续 |
+| `ensureSubscribed(context, ref)` | features/subscription/application/subscription_gate.dart | 会员能力唯一入口：已订阅直接放行，未订阅跳订阅页，买成继续、取消中止。保存到相册、分享都调用它，禁止页面里再写一份判断 |
 | `StoreKitBridge` | ios/Runner/StoreKitBridge.swift | 原生内购桥接（StoreKit 2）：查商品/买/恢复/权益查询/事件上报，到期时间与退款撤销以交易为准 |
 | `PhotoSaver` / `PhotoSaveOutcome` / `photoSaverProvider` | features/library/application/photo_saver.dart | 保存视频到相册；iOS 走 PhotoKit 桥接，其它平台走 gal；结果区分已存/只选了部分照片/无权限/空间不足 |
 | `PhotoSaverBridge` | ios/Runner/PhotoSaver.swift | 原生相册保存（通道 `recorder/photos`）：授权分级、建相册、回查 asset 是否真的入库 |
