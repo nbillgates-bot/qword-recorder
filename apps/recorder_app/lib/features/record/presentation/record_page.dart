@@ -125,10 +125,48 @@ class _RecordPageState extends ConsumerState<RecordPage> {
           s.navRecord,
           style: AppTextStyles.title.copyWith(color: context.colors.onPreview),
         ),
+        bottom: const _RecordHintBar(),
       ),
       body: context.windowSize.isCompact
           ? const _CompactRecordLayout()
           : const _WideRecordLayout(),
+    );
+  }
+}
+
+/// 工具栏下方的一行小字：连续录像已开启、扫到新面单自动开新录像。
+///
+/// 放在工具栏而不是叠在画面上：画面里任何文字都会挡住面单，深色画面上
+/// 11 号小字也确实看不清；工具栏是常亮的，用户抬头就能看到。
+class _RecordHintBar extends StatelessWidget implements PreferredSizeWidget {
+  const _RecordHintBar();
+
+  @override
+  Size get preferredSize => const Size.fromHeight(44);
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.lg,
+        0,
+        AppSpacing.lg,
+        AppSpacing.sm,
+      ),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Text(
+          context.s.recordPreviewHint,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: AppTextStyles.caption.copyWith(
+            fontSize: 11,
+            height: 1.35,
+            color: c.onPreview.withValues(alpha: 0.7),
+          ),
+        ),
+      ),
     );
   }
 }

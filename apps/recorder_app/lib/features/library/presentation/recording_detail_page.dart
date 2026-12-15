@@ -180,14 +180,68 @@ class _RecordingDetailPageState extends ConsumerState<RecordingDetailPage> {
     });
   }
 
+  /// 分享给微信、钉钉、邮件等。
+  ///
+  /// 走系统分享面板，装了微信就会出现在里面——不接微信 SDK，也就不需要 AppID
+  /// 和后台配置。三件事之前没做，导致点了像没反应：
+  ///   1. 文件名是 Documents 里的 UUID 名字，对方根本看不出是哪一单；
+  ///   2. iPad / 横屏必须给面板一个定位矩形，否则 share_plus 直接报错；
+  ///   3. 分享被系统拒掉时返回 null，页面什么都不提示。
   Future<void> _share() async {
     final s = context.s;
-    await _run(() async {
-      final path = _localPathFor(_current);
-      if (path == null || !File(path).existsSync()) return s.videoFileMissing;
-      await Share.shareXFiles([XFile(path)], subject: _current.trackingNo);
-      return null;
-    });
+    final path = _localPathFor(_current);
+    if (path == null || !File(path).existsSync()) {
+      _toast(s.videoFileMissing);
+      return;
+    }
+    try {
+      final copy = _shareCopy(path);
+      final result = await Share.shareXFiles(
+        [XFile(copy.path, mimeType: 'video/mp4')],
+        subject: _current.trackingNo,
+        sharePositionOrigin: _shareOrigin(),
+      );
+      if (result.status == ShareResultStatus.unavailable) {
+        _toast(s.videoShareFailed);
+      }
+    } on Object catch (e) {
+      debugPrint('分享失败：$e');
+      _toast(s.videoShareFailed);
+    }
+  }
+
+  /// 复制一份改成「单号_拍摄时间.mp4」再分享：微信里对方看到的就是这个文件名，
+  /// 能直接对上是哪一单。临时目录每次都清空，只留当前这一份。
+  File _shareCopy(String source) {
+    final dir = Directory('${Directory.systemTemp.path}/share');
+    if (dir.existsSync()) dir.deleteSync(recursive: true);
+    dir.createSync(recursive: true);
+    final trackingNo = _current.trackingNo.trim();
+    final label = trackingNo.isEmpty ? '录像' : trackingNo;
+    final at = _current.startedAt;
+    String two(int v) => v.toString().padLeft(2, '0');
+    final stamp =
+        '${at.year}${two(at.month)}${two(at.day)}_${two(at.hour)}${two(at.minute)}${two(at.second)}';
+    final name = '${_safeFileName(label)}_$stamp.mp4';
+    return File(source).copySync('${dir.path}/$name');
+  }
+
+  /// 去掉文件名里不能出现的字符（单号一般只有数字和字母，防一手）。
+  String _safeFileName(String raw) =>
+      raw.replaceAll(RegExp(r'[\\/:*?"<>|\s]'), '');
+
+  /// 分享面板在 iPad、横屏下必须锚定到屏幕上的一个矩形，否则系统拒绝展示。
+  Rect _shareOrigin() {
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) {
+      return const Rect.fromLTWH(0, 0, 1, 1);
+    }
+    final origin = box.localToGlobal(Offset.zero);
+    return Rect.fromCenter(
+      center: origin + Offset(box.size.width / 2, box.size.height - 1),
+      width: 1,
+      height: 1,
+    );
   }
 
   Future<void> _delete() async {
