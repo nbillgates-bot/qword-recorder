@@ -17,8 +17,8 @@
 #   PROFILE_BASE64       App Store 描述文件 .mobileprovision 的 base64
 #   DEVELOPMENT_TEAM     开发者账号的 Team ID（Membership 页面可查，10 位）
 #
-# 费用：私有仓库免费 2000 分钟/月，macOS runner 按 10 倍计费，即约 200 分钟，
-# 单次构建约 15–25 分钟，够每月 8–12 次。
+# 费用：仓库已改为 public，GitHub Actions 的 macOS runner 对公开仓库免费，
+# 不再受私有仓库 2000 分钟/月（macOS 按 10 倍计）的额度限制。
 name: iOS 构建并上传 TestFlight
 
 on:

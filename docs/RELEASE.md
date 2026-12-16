@@ -97,8 +97,8 @@ No profiles for 'cn.recorder.recorderApp' were found
 
 ## 成本
 
-GitHub 私有仓库每月 2000 分钟，macOS runner 按 **10 倍**计费，实际约 200 分钟。
-单次构建 15–25 分钟，每月约 8–12 次。超出需购买额度或升级 GitHub Pro。
+仓库已设为 **public**，公开仓库的 GitHub Actions（含 macOS runner）免费，不再受私有仓库
+2,000 分钟/月（macOS 按 10 倍计费）的限制。之前额度用完导致任务未启动，切 public 后恢复。
 
 ## 已知限制
 
