@@ -70,7 +70,7 @@ class _RecordPageState extends ConsumerState<RecordPage> {
     _noticeOverlay?.remove();
     final entry = OverlayEntry(
       builder: (ctx) => Positioned(
-        top: MediaQuery.paddingOf(ctx).top + kToolbarHeight + AppSpacing.sm,
+        top: MediaQuery.paddingOf(ctx).top + _headerHeight + AppSpacing.sm,
         left: AppSpacing.lg,
         right: AppSpacing.lg,
         child: IgnorePointer(
@@ -109,6 +109,7 @@ class _RecordPageState extends ConsumerState<RecordPage> {
   @override
   Widget build(BuildContext context) {
     final s = context.s;
+    final c = context.colors;
     ref.listen(recordControllerProvider.select((st) => st.notice), (
       prev,
       next,
@@ -117,15 +118,36 @@ class _RecordPageState extends ConsumerState<RecordPage> {
       _showNotice(s, next);
     });
     return Scaffold(
-      backgroundColor: context.colors.preview,
+      backgroundColor: c.preview,
       appBar: AppBar(
-        backgroundColor: context.colors.preview,
-        foregroundColor: context.colors.onPreview,
-        title: Text(
-          s.navRecord,
-          style: AppTextStyles.title.copyWith(color: context.colors.onPreview),
+        backgroundColor: c.preview,
+        foregroundColor: c.onPreview,
+        toolbarHeight: _headerHeight,
+        // 标题和那行提示放在同一个 Column 里，提示紧跟标题之下。
+        // 以前提示放在 AppBar.bottom：工具栏 56pt 固定高度、标题居中，
+        // bottom 又从 56pt 之后才开始，两者中间空出 20 多 pt。
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              s.navRecord,
+              style: AppTextStyles.title.copyWith(color: c.onPreview),
+            ),
+            Text(
+              s.recordPreviewHint,
+              // AppBar 的 title 外层把 softWrap 设成了 false，这里要显式打开。
+              softWrap: true,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: AppTextStyles.caption.copyWith(
+                fontSize: 11,
+                height: 1.25,
+                color: c.onPreview.withValues(alpha: 0.7),
+              ),
+            ),
+          ],
         ),
-        bottom: const _RecordHintBar(),
       ),
       body: context.windowSize.isCompact
           ? const _CompactRecordLayout()
@@ -134,43 +156,10 @@ class _RecordPageState extends ConsumerState<RecordPage> {
   }
 }
 
-/// 工具栏下方的一行小字：连续录像已开启、扫到新面单自动开新录像。
-///
-/// 放在工具栏而不是叠在画面上：画面里任何文字都会挡住面单，深色画面上
-/// 11 号小字也确实看不清；工具栏是常亮的，用户抬头就能看到。
-class _RecordHintBar extends StatelessWidget implements PreferredSizeWidget {
-  const _RecordHintBar();
-
-  /// 两行 11 号字刚好放下，不额外留白——它紧贴在标题下面，不是独立的一块。
-  @override
-  Size get preferredSize => const Size.fromHeight(32);
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        AppSpacing.lg + AppSpacing.sm,
-        0,
-        AppSpacing.lg,
-        0,
-      ),
-      child: Align(
-        alignment: Alignment.topLeft,
-        child: Text(
-          context.s.recordPreviewHint,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: AppTextStyles.caption.copyWith(
-            fontSize: 11,
-            height: 1.35,
-            color: c.onPreview.withValues(alpha: 0.7),
-          ),
-        ),
-      ),
-    );
-  }
-}
+/// 顶部标题区高度：标题（20 号，行高 26）+ 两行提示（11 号，行高约 14），
+/// 垂直居中后标题距状态栏约 14pt，提示紧贴在标题下方。提示整块在工具栏里，
+/// 不是独立区域；10 号以上的系统字号放大到 1.34 倍也放得下。
+const double _headerHeight = 74;
 
 /// 手机：镜头占满宽度和大部分高度，底部一行操作。
 class _CompactRecordLayout extends StatelessWidget {

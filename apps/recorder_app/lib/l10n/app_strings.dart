@@ -83,6 +83,10 @@ final class AppStrings {
   String speakStart(String no) => '尾号${_tail(no)}开始录制';
   /// 语音播报：该单号已有录像。
   String get speakDuplicate => '重复录像';
+  /// 语音播报：点了首页「开始发货录像」，准备对着快递面单拍。
+  String get speakShipmentReady => '准备就绪，请对准快递面单条形码开始收货录像';
+  /// 语音播报：点了首页「开始收货录像」，准备对着退货包裹面单拍。
+  String get speakReturnReady => '准备就绪，请对准退货包裹面单条形码开始收货录像';
   String _tail(String no) =>
       no.length <= 4 ? no : no.substring(no.length - 4);
   String recordFailed(String no) => '录制失败：$no';

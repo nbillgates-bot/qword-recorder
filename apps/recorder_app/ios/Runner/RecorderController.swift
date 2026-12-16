@@ -1396,14 +1396,15 @@ extension RecorderController: AVCaptureVideoDataOutputSampleBufferDelegate {
     // 画在左下角：和预览里给用户看的那份位置一致，成片和屏幕所见相同。
     // 录制页本身就在这块画面的上方压了状态角标，水印放下面不会撞在一起。
     //
-    // 边距也按预览层的比例来：预览用的是 AppSpacing.md = 12pt，正好等于
-    // 字号（12pt），所以这里直接取一个 fontSize 的边距，两边视觉一致。
+    // 边距也按预览层的比例来：预览层时间戳左边距是 AppSpacing.lg = 16pt，
+    // 铺在 375pt 宽的屏幕上，折到 1080 宽就是 4.27% ≈ 46px。而这里
+    // fontSize ≈ 33px，所以取 1.4 个 fontSize 才和屏幕上对齐。
     var lineAttrs = attrs
     lineAttrs[.shadow] = shadow
     let rendered = lines.map { NSAttributedString(string: $0, attributes: lineAttrs) }
     let lineGap = fontSize * 0.4
     let blockHeight = rendered.reduce(0.0) { $0 + $1.size().height + lineGap } - lineGap
-    let marginX = fontSize
+    let marginX = fontSize * 1.4
     let marginY = fontSize
 
     let image = renderer.image { _ in

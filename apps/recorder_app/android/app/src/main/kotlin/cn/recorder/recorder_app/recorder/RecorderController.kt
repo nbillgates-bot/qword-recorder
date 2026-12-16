@@ -89,6 +89,12 @@ class RecorderController(
         /** 同一单号的去重窗口，防止面单一直在画面里被反复上报。 */
         private const val SAME_CODE_COOLDOWN_MS = 1500L
 
+        /**
+         * 水印左边距：预览层时间戳用 AppSpacing.lg = 16pt，铺在 375pt 宽的屏幕上，
+         * 折到 1080 宽就是 4.27% ≈ 46px。以前写死 40f，跟屏幕上看到的差一点。
+         */
+        private const val WATERMARK_MARGIN_X = 46f
+
         /** 分析与预览统一使用的画面尺寸，坐标换算以此为准。 */
         private val ANALYSIS_SIZE = Size(1280, 720)
 
@@ -323,7 +329,7 @@ class RecorderController(
         val lineHeight = watermarkPaint.textSize * 1.5f
         var y = h - (all.size * lineHeight)
         for (line in all) {
-            canvas.drawText(line, 40f, y, watermarkPaint)
+            canvas.drawText(line, WATERMARK_MARGIN_X, y, watermarkPaint)
             y += lineHeight
         }
     }

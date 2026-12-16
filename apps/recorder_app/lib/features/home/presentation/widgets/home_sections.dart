@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -9,15 +11,32 @@ import '../../../../l10n/strings_ext.dart';
 import '../../../../shared/async_value_view.dart';
 import '../../../../shared/recording_kind_ui.dart';
 import '../../../../shared/recording_tile.dart';
+import '../../../../shared/speaker.dart';
 import '../../application/home_providers.dart';
 
 /// 主操作：两块大按钮卡片。发货是品牌色主按钮，退货是深灰次按钮，
 /// 高度、图标、说明文字都放大到一眼就能点中的程度。
-class HomeStartButtons extends StatelessWidget {
+class HomeStartButtons extends ConsumerWidget {
   const HomeStartButtons({super.key});
 
+  /// 点下去先报一句就绪口令，再进录制页。用全 App 唯一的 speaker，
+  /// 录制页里识别到单号后的「尾号××开始录制」也走这一条，不会两路抢着说话。
+  void _start(BuildContext context, WidgetRef ref, RecordingKind kind) {
+    final s = context.s;
+    unawaited(
+      ref
+          .read(speakerProvider)
+          .speak(
+            kind == RecordingKind.shipment
+                ? s.speakShipmentReady
+                : s.speakReturnReady,
+          ),
+    );
+    context.go(AppRoutes.recordWith(kind));
+  }
+
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
+  Widget build(BuildContext context, WidgetRef ref) => LayoutBuilder(
     builder: (context, constraints) {
       final isNarrow = constraints.maxWidth < 420;
       final children = [
@@ -26,12 +45,14 @@ class HomeStartButtons extends StatelessWidget {
           label: context.s.startShipment,
           hint: context.s.startShipmentHint,
           isPrimary: true,
+          onTap: () => _start(context, ref, RecordingKind.shipment),
         ),
         _StartAction(
           kind: RecordingKind.returnInspection,
           label: context.s.startReturn,
           hint: context.s.startReturnHint,
           isPrimary: false,
+          onTap: () => _start(context, ref, RecordingKind.returnInspection),
         ),
       ];
       if (isNarrow) {
@@ -65,12 +86,14 @@ class _StartAction extends StatelessWidget {
     required this.label,
     required this.hint,
     required this.isPrimary,
+    required this.onTap,
   });
 
   final RecordingKind kind;
   final String label;
   final String hint;
   final bool isPrimary;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -85,7 +108,7 @@ class _StartAction extends StatelessWidget {
         borderRadius: AppRadius.lgAll,
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: () => context.go(AppRoutes.recordWith(kind)),
+          onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.symmetric(
               horizontal: AppSpacing.lg,

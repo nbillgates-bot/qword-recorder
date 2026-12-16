@@ -109,7 +109,9 @@ class _RecordPreviewState extends ConsumerState<RecordPreview> {
               const _DebugOverlay(),
               Positioned(
                 top: AppSpacing.md,
-                left: AppSpacing.md,
+                // 胶囊自身左右各 12pt 内边距，抵掉之后「等待面单」的字
+                // 才和上面那行提示、下面的时间戳落在同一条左线上。
+                left: AppSpacing.lg - AppSpacing.md,
                 child: _StatusBadge(state: recorder),
               ),
               // 录制中不再叠这一层：原生已经把同样的水印烧进帧里了，
@@ -118,7 +120,9 @@ class _RecordPreviewState extends ConsumerState<RecordPreview> {
               // 不录制时这一层才有意义——它预览"录下来会长什么样"。
               if (!recorder.isRecording)
                 Positioned(
-                  left: AppSpacing.md,
+                  // 左侧和工具栏标题、状态角标同一条边距，上下三块文字
+                  // 共用一条左边线；烧进视频的水印也按同一比例（见原生端）。
+                  left: AppSpacing.lg,
                   right: AppSpacing.md,
                   bottom: AppSpacing.md,
                   child: _WatermarkPreview(state: recorder),
